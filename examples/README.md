@@ -58,4 +58,4 @@ If examples don't work:
 
 - [Getting Started Guide](../docs/GETTING_STARTED.md)
 - [SHIP Specification](https://www.eebus.org/media-downloads/)
-- [API Documentation](https://pkg.go.dev/github.com/enbility/ship-go)
+- [API Documentation](https://pkg.go.dev/github.com/evcc-io/ship-go)
