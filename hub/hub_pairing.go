@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
@@ -44,7 +43,7 @@ func (h *Hub) PairingDetailFor(identity api.ServiceIdentity) *api.ConnectionStat
 		return api.NewConnectionStateDetail(state, shipError)
 	}
 
-	service := h.serviceFor(identity)
+	service := h.ServiceFor(identity)
 	if service == nil {
 		return nil
 	}
@@ -146,8 +145,8 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 	// Registering expresses fresh connection intent, so drop an accumulated
 	// retry backoff: the delay ranges grow to 10-20s and would otherwise defer
 	// the attempt far beyond what a caller waiting for the connection expects.
-	h.cancelConnectionDelayTimer(identity.SKI)
-	h.removeConnectionAttemptCounter(identity.SKI)
+	h.cancelConnectionDelayTimer(service.SKI())
+	h.removeConnectionAttemptCounter(service.SKI())
 
 	// Pairing spec §4.3: registering trust in an addCu device expresses the
 	// pairing intent, so processing of addCu-requests must deactivate now —
@@ -186,7 +185,13 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 
 // Remove pairing using ServiceIdentity
 func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
-	if service := h.serviceFor(identity); service != nil {
+	ski := util.NormalizeSKI(identity.SKI)
+	var existingC api.ShipConnectionInterface
+	if service := h.ServiceFor(identity); service != nil {
+		// Resolve before removing the entry: an identity without SKI only
+		// reaches its SKI and connection through the stored service.
+		ski = service.SKI()
+		existingC = h.connectionForService(service)
 		// The stored entry carries the authoritative pairing type — the
 		// caller-supplied identity may have been built from the SKI alone.
 		isAddCu := service.PairingType() == api.PairingTypeAddCu
@@ -195,6 +200,9 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		h.hubReader.ServicePairingDetailUpdate(identity, service.ConnectionStateDetail())
 		h.removeServiceEntry(service)
+		// Pairing spec §4.2: untrusting devA deletes its shippairing instance
+		// immediately; the only error is that none is announced.
+		_ = h.StopAnnouncementTo(shipID)
 		if isAddCu {
 			// Pairing spec §4.3 item 2.b / §10.4 *3: user removal of the
 			// trusted addCu device reactivates processing of addCu-requests
@@ -205,13 +213,18 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 		}
 	}
 
-	h.cancelConnectionDelayTimer(identity.SKI)
-	h.removeConnectionAttemptCounter(identity.SKI)
+	h.cancelConnectionDelayTimer(ski)
+	h.removeConnectionAttemptCounter(ski)
+	// before the registered connection closes, or HandleConnectionClosed would adopt it
+	h.dropParked(ski)
 
-	// Convert ServiceIdentity to ServiceDetails for service-based lookup
-	serviceForLookup, _ := identity.ToServiceDetails()
-	if existingC := h.connectionForService(serviceForLookup); existingC != nil {
-		existingC.CloseConnection(true, 4500, "User close")
+	if existingC == nil {
+		// Convert ServiceIdentity to ServiceDetails for service-based lookup
+		serviceForLookup, _ := identity.ToServiceDetails()
+		existingC = h.connectionForService(serviceForLookup)
+	}
+	if existingC != nil {
+		existingC.CloseConnection(true, 4500, string(model.ConnectionCloseReasonTypeRemovedconnection))
 	}
 }
 
@@ -238,7 +251,7 @@ func (h *Hub) CancelPairing(identity api.ServiceIdentity) {
 		existingC.AbortPendingHandshake()
 	}
 
-	if service := h.serviceFor(identity); service != nil {
+	if service := h.ServiceFor(identity); service != nil {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		service.SetTrusted(false)
 
@@ -462,7 +475,6 @@ func (h *Hub) StartAnnouncementTo(target api.PairingTarget) error {
 	state := announcementState{
 		target:    target,
 		announcer: announcer,
-		startTime: time.Now(),
 	}
 
 	// Enable the announcer with the target's secret
@@ -566,7 +578,7 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 	// request — independent of whether the SHIP ID is the same (legitimate
 	// cert rotation under a stable SHIP ID per SHIP §12.2.1) or different
 	// (operator replaced the device).
-	var replacedService *api.ServiceDetails = h.GetTrustedAddCuDevice()
+	replacedService := h.GetTrustedAddCuDevice()
 
 	if replacedService != nil && replacedService.ShipID() != "" && !strings.EqualFold(replacedService.Fingerprint(), remoteFingerprint) {
 		if h.addCuReplacementTracker.IsInReplacementWindow() {

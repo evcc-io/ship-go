@@ -29,16 +29,9 @@ const (
 	// dcAdopt: take this connection and retire everything else for that SKI.
 	dcAdopt doubleConnectionAction = iota
 	// dcPark: hold this connection back and leave the existing one in place, waiting
-	// for the peer to resolve the duplicate.
-	//
-	// TODO(#96): not implemented yet - the call sites keep the most recent connection
-	// here too. That is not what SHIP 12.2.2 asks of the smaller-SKI node, but it is
-	// strictly closer to it than closing the newer connection, which is what this code
-	// used to do and which leaves a compliant peer pair with nothing connected. It
-	// agrees with a compliant peer in every ordering except a true simultaneous
-	// crossing, where the two ends can disagree on which connection is the most recent.
-	// Parking removes that last case; it is a separate change because nothing in the
-	// SHIP TestSpecification exercises the smaller-SKI side.
+	// for the peer to resolve the duplicate. The new websocket is parked before the
+	// SHIP handshake, so the peer never sees a second SME session for the same SKI;
+	// see parkConnection for how the park is resolved.
 	dcPark
 )
 
@@ -305,4 +298,163 @@ func (h *Hub) UnregisterConnectionIfMatch(ski string, conn api.ShipConnectionInt
 
 	delete(h.connections, ski)
 	return true
+}
+
+// doubleConnectionResolveTimeout is how long the smaller-SKI node waits for the peer to
+// resolve a double connection (SHIP 12.2.2: "within 3 seconds") before checking the
+// registered connection itself. A var so tests can shorten it.
+var doubleConnectionResolveTimeout = 3 * time.Second
+
+// parkedPingTimeout is how long the liveness ping of the registered connection may take
+// once doubleConnectionResolveTimeout expired. The peer waits cmiTimeout (10s) for the
+// SHIP handshake on the parked connection, which has to cover both. A var so tests can
+// shorten it.
+var parkedPingTimeout = 2 * time.Second
+
+// parkedConnection is a websocket held back on the smaller-SKI side of a double
+// connection, before its SHIP handshake was started.
+type parkedConnection struct {
+	conn    *websocket.Conn
+	service *api.ServiceDetails
+	role    ship.ShipRole
+}
+
+// livenessChecker is implemented by data connections that can check the peer still
+// answers, see ws.WebsocketConnection.IsAlive.
+type livenessChecker interface {
+	IsAlive(timeout time.Duration) bool
+}
+
+// connectionAlive reports whether a registered connection still answers a ping. A
+// connection that cannot be pinged counts as alive, so it is kept.
+func connectionAlive(connection api.ShipConnectionInterface, timeout time.Duration) bool {
+	if l, ok := connection.(livenessChecker); ok {
+		return l.IsAlive(timeout)
+	}
+	if c, ok := connection.(*ship.ShipConnection); ok {
+		if l, ok := c.DataHandler().(livenessChecker); ok {
+			return l.IsAlive(timeout)
+		}
+	}
+	return true
+}
+
+// parkConnection holds back a new connection on the smaller-SKI side of a double
+// connection (SHIP 12.2.2). The registered connection stays untouched and the new one
+// gets no SHIP handshake yet. The park ends in one of three ways:
+//
+//   - the registered connection closes, i.e. the peer resolved the duplicate in favour of
+//     the new one: HandleConnectionClosed adopts the parked connection
+//   - doubleConnectionResolveTimeout expires: resolveParked pings the registered
+//     connection and keeps whichever of the two is alive
+//   - a more recent connection is parked, the service is removed or the hub shuts down:
+//     the parked connection is closed
+//
+// The parked socket is not read. A peer that closes it is only noticed when the park
+// is resolved: closing it again is harmless, and adopting it fails the SHIP handshake
+// right away. Not reading also leaves the peer's CMI message in the socket for the
+// handshake that adopts it.
+func (h *Hub) parkConnection(conn *websocket.Conn, service *api.ServiceDetails, role ship.ShipRole) {
+	ski := service.SKI()
+	parked := &parkedConnection{conn: conn, service: service, role: role}
+
+	h.muxCon.Lock()
+	if h.shutDown {
+		h.muxCon.Unlock()
+		h.safeClose(conn, "hub shutdown")
+		return
+	}
+	// the registered connection closed in the meantime: nothing left to wait for
+	if _, ok := h.connections[ski]; !ok {
+		h.muxCon.Unlock()
+		h.startShipConnection(conn, service, role)
+		return
+	}
+	if h.parked == nil {
+		h.parked = make(map[string]*parkedConnection)
+	}
+	older := h.parked[ski]
+	h.parked[ski] = parked
+	h.muxCon.Unlock()
+
+	logging.Log().Debug("double connection on the smaller-SKI side, waiting for the peer to resolve it", ski)
+
+	if older != nil {
+		h.closeParked(older, "double connection")
+	}
+
+	time.AfterFunc(doubleConnectionResolveTimeout, func() { h.resolveParked(ski, parked) })
+}
+
+// takeParked removes and returns the parked connection for a SKI, if it is the
+// expected one. A nil expected takes whatever is parked.
+func (h *Hub) takeParked(ski string, expected *parkedConnection) *parkedConnection {
+	h.muxCon.Lock()
+	defer h.muxCon.Unlock()
+
+	parked := h.parked[ski]
+	if parked == nil || (expected != nil && parked != expected) {
+		return nil
+	}
+	delete(h.parked, ski)
+	return parked
+}
+
+// dropParked closes the parked connection for a SKI, if any.
+func (h *Hub) dropParked(ski string) {
+	if parked := h.takeParked(ski, nil); parked != nil {
+		h.closeParked(parked, "double connection")
+	}
+}
+
+// closeParked closes a parked connection that lost, with a close frame because its
+// SHIP handshake never started.
+func (h *Hub) closeParked(parked *parkedConnection, reason string) {
+	_ = parked.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, reason),
+		time.Now().Add(time.Second))
+	h.safeClose(parked.conn, reason)
+}
+
+// adoptParked starts the SHIP handshake on a parked connection and registers it.
+func (h *Hub) adoptParked(parked *parkedConnection) {
+	logging.Log().Debug("peer resolved the double connection, adopting the parked one", parked.service.SKI())
+	h.startShipConnection(parked.conn, parked.service, parked.role)
+}
+
+// resolveParked runs once doubleConnectionResolveTimeout expired for a parked
+// connection. SHIP 12.2.2 lets the smaller-SKI node close a connection itself "if a
+// timeout was detected or the SHIP node with the bigger SKI value does not close double
+// or multiple connections [...] within 3 seconds": a registered connection that still
+// answers a ping is kept and the parked one closed, a dead one is closed and the parked
+// one adopted via HandleConnectionClosed.
+func (h *Hub) resolveParked(ski string, parked *parkedConnection) {
+	h.muxCon.RLock()
+	current := h.parked[ski]
+	registered := h.connections[ski]
+	h.muxCon.RUnlock()
+
+	// adopted, replaced or dropped in the meantime. Without a registered connection
+	// HandleConnectionClosed is about to adopt the parked one.
+	if current != parked || registered == nil {
+		return
+	}
+
+	if connectionAlive(registered, parkedPingTimeout) {
+		if h.takeParked(ski, parked) != nil {
+			logging.Log().Debug("peer did not resolve the double connection, keeping the registered one", ski)
+			h.closeParked(parked, "double connection")
+		}
+		return
+	}
+
+	h.muxCon.RLock()
+	unchanged := h.parked[ski] == parked && h.connections[ski] == registered
+	h.muxCon.RUnlock()
+	if !unchanged {
+		return
+	}
+
+	// closing the registered connection hands over to the parked one in HandleConnectionClosed
+	logging.Log().Debug("registered connection did not answer, replacing it with the parked one", ski)
+	registered.CloseConnection(false, 4001, "double connection")
 }

@@ -80,22 +80,6 @@ func NewRingBufferHistoryProvider(maxSize int, persistence api.RingBufferPersist
 	return provider, nil
 }
 
-// NewRingBufferHistoryProviderLegacy creates a bounded ring buffer with SHIP spec defaults
-// without persistence (for backward compatibility during migration)
-// DEPRECATED: Use NewRingBufferHistoryProvider with RingBufferPersistence instead
-func NewRingBufferHistoryProviderLegacy(maxSize int) *RingBufferHistoryProvider {
-	if maxSize < 10 {
-		maxSize = 10 // SHIP spec minimum
-	}
-
-	return &RingBufferHistoryProvider{
-		persistence: nil, // No persistence
-		entries:     make([]api.DigestEntry, maxSize),
-		maxSize:     maxSize,
-		next:        0,
-	}
-}
-
 // loadFromPersistence loads the ring buffer state from persistent storage
 func (r *RingBufferHistoryProvider) loadFromPersistence() error {
 	if r.persistence == nil {
@@ -119,20 +103,13 @@ func (r *RingBufferHistoryProvider) loadFromPersistence() error {
 
 	// Resize our buffer if loaded data has different size
 	if len(entries) != r.maxSize {
-		// Create new buffer with our configured size
+		// Keep the newest entries in chronological order; the oldest one sits at nextIndex.
+		copySize := min(len(entries), r.maxSize)
 		newEntries := make([]api.DigestEntry, r.maxSize)
-
-		// Copy as much as possible from loaded data
-		copySize := len(entries)
-		if copySize > r.maxSize {
-			copySize = r.maxSize
+		for i := range copySize {
+			newEntries[i] = entries[(nextIndex+len(entries)-copySize+i)%len(entries)]
 		}
-		copy(newEntries, entries[:copySize])
-
-		// Adjust nextIndex if buffer size changed
-		if nextIndex >= r.maxSize {
-			nextIndex = nextIndex % r.maxSize
-		}
+		nextIndex = copySize % r.maxSize
 
 		r.entries = newEntries
 	} else {
@@ -196,27 +173,4 @@ func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) {
 		// For now, continue operation - replay protection still works in memory
 		_ = err
 	}
-}
-
-// GetCurrentEntry returns the most recently trusted device per SHIP spec section 11.4
-func (r *RingBufferHistoryProvider) GetCurrentEntry() (*api.DigestEntry, error) {
-	r.mux.RLock()
-	defer r.mux.RUnlock()
-
-	if r.next == 0 && r.entries[0].Algorithm == "" {
-		return nil, api.ErrHistoryProviderNotSet // No entries yet
-	}
-
-	// Calculate current index per SHIP spec: current = next - 1
-	current := r.next - 1
-	if current < 0 {
-		current = r.maxSize - 1
-	}
-
-	entry := r.entries[current]
-	if entry.Algorithm == "" {
-		return nil, api.ErrHistoryProviderNotSet // Entry not set
-	}
-
-	return &entry, nil
 }

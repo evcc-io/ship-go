@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/enbility/go-avahi"
 	"github.com/evcc-io/ship-go/api"
@@ -19,6 +20,8 @@ import (
 var ErrNoInterfacesAvailable = errors.New("none of the configured interfaces are available")
 
 const shipWebsocketPath = "/ship/"
+
+const txtversKey = "txtvers"
 
 // interfaceRefreshInterval is the interval at which the mDNS manager
 // checks for interface availability changes
@@ -148,6 +151,10 @@ type MdnsManager struct {
 func shortenString(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
+	}
+	// cut on a rune boundary so the value stays valid UTF-8
+	for maxLen > 0 && !utf8.RuneStart(s[maxLen]) {
+		maxLen--
 	}
 	return s[:maxLen]
 }
@@ -501,7 +508,7 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	}
 
 	// Capture the live instance so it can be released after the new one is up.
-	oldInstanceID := m.instanceID
+	oldInstanceID := m.announcedInstanceID()
 
 	// Re-resolve interfaces (will pick up newly available ones)
 	ifaces, ifaceIndexes, err := m.resolveInterfaces()
@@ -545,7 +552,7 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	// Create-then-swap: the new instance is live, release the stale one. Without
 	// this the provider-side object (an avahi EntryGroup) is leaked on every
 	// interface change until the daemon's per-client object limit is hit.
-	if oldInstanceID != "" && oldInstanceID != m.instanceID {
+	if oldInstanceID != "" && oldInstanceID != m.announcedInstanceID() {
 		_ = m.mdnsProvider.UnannounceService(oldInstanceID)
 	}
 
@@ -557,7 +564,7 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	m.announcedPairingsMux.Lock()
 	for _, entry := range m.announcedPairings {
 		txtArray := m.convertPairingTXTToArray(entry.txtRecord)
-		newProviderID, err := m.mdnsProvider.AnnounceService(shipPairingZeroConfServiceType, entry.serviceName, m.port, txtArray)
+		newProviderID, err := m.mdnsProvider.AnnounceService(shipPairingZeroConfServiceType, entry.serviceName, shipPairingZeroConfPort, txtArray)
 		if err != nil {
 			m.announcedPairingsMux.Unlock()
 			logging.Log().Debug("mdns: pairing re-announcement failed:", err)
@@ -581,6 +588,11 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	} else {
 		logging.Log().Info("mdns: successfully re-announced pairing with new interfaces")
 	}
+}
+
+// mdnsProviderTxtUpdater is implemented by providers that change a TXT record in place
+type mdnsProviderTxtUpdater interface {
+	updateServiceTxt(instanceID string, txt []string) error
 }
 
 // mdnsProviderInterfaceUpdater is implemented by providers that support
@@ -708,7 +720,45 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 	if m.port <= 0 || m.port > 65535 {
 		return fmt.Errorf("cannot announce mDNS entry: invalid port %d", m.port)
 	}
+	// SHIP 7.1 and 7.3.2
+	if len(m.serviceName) > 63 {
+		return fmt.Errorf("cannot announce mDNS entry: service name exceeds 63 bytes: %s", m.serviceName)
+	}
+	if len(m.identifier) > 63 {
+		return fmt.Errorf("cannot announce mDNS entry: identifier exceeds 63 bytes: %s", m.identifier)
+	}
 
+	txt := m.shipTxt()
+
+	// each TXT string is prefixed by its length byte
+	var txtLen int
+	for _, s := range txt {
+		txtLen += 1 + len(s)
+	}
+	if txtLen > 400 {
+		return fmt.Errorf("cannot announce mDNS entry: TXT record exceeds 400 bytes: %d", txtLen)
+	}
+
+	logging.Log().Debug("mdns: announce")
+
+	serviceName := m.serviceName
+
+	instanceID, err := m.mdnsProvider.AnnounceService(shipZeroConfServiceType, serviceName, m.port, txt)
+	if err != nil {
+		logging.Log().Debug("mdns: failure announcing service", err)
+		return err
+	}
+
+	m.muxAnnounced.Lock()
+	m.instanceID = instanceID
+	m.isAnnounced = true
+	m.muxAnnounced.Unlock()
+
+	return nil
+}
+
+// shipTxt returns the TXT record of the _ship._tcp service
+func (m *MdnsManager) shipTxt() []string {
 	serviceIdentifier := m.identifier
 
 	txt := []string{ // SHIP 7.3.2
@@ -732,20 +782,7 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 		txt = append(txt, "cat="+categories)
 	}
 
-	logging.Log().Debug("mdns: announce")
-
-	serviceName := m.serviceName
-
-	instanceID, err := m.mdnsProvider.AnnounceService(shipZeroConfServiceType, serviceName, m.port, txt)
-	if err != nil {
-		logging.Log().Debug("mdns: failure announcing service", err)
-		return err
-	}
-	m.instanceID = instanceID
-
-	m.setIsServiceAnnounce(true)
-
-	return nil
+	return txt
 }
 
 // Stop the mDNS announcement on the network
@@ -759,7 +796,7 @@ func (m *MdnsManager) UnannounceMdnsEntry() {
 	}
 
 	logging.Log().Debug("mdns: stop announcement")
-	if err := m.mdnsProvider.UnannounceService(m.instanceID); err != nil {
+	if err := m.mdnsProvider.UnannounceService(m.announcedInstanceID()); err != nil {
 		logging.Log().Debug("mdns: stop announcement failed: %v", err.Error())
 		return
 	}
@@ -772,6 +809,13 @@ func (m *MdnsManager) isServiceAnnounced() bool {
 	defer m.muxAnnounced.Unlock()
 
 	return m.isAnnounced
+}
+
+func (m *MdnsManager) announcedInstanceID() string {
+	m.muxAnnounced.Lock()
+	defer m.muxAnnounced.Unlock()
+
+	return m.instanceID
 }
 
 func (m *MdnsManager) setIsServiceAnnounce(value bool) {
@@ -791,15 +835,25 @@ func (m *MdnsManager) SetAutoAccept(accept bool) {
 	// Create-then-swap: announce a new instance with the updated TXT record
 	// before tearing down the old one. Mirrors reannounceWithNewInterfaces and
 	// avoids goodbye packets that disrupt remote devices (see dev PR #76).
-	oldInstanceID := m.instanceID
+	// avahi refuses a second entry with the same name, so it changes the TXT record in place
+	if updater, ok := m.mdnsProvider.(mdnsProviderTxtUpdater); ok {
+		if err := updater.updateServiceTxt(m.announcedInstanceID(), m.shipTxt()); err != nil {
+			logging.Log().Debug("mdns: changing mdns entry failed", err)
+		}
+		return
+	}
+
+	oldInstanceID := m.announcedInstanceID()
 	m.setIsServiceAnnounce(false) // bypass AnnounceMdnsEntry's already-announced early-return
 
 	if err := m.AnnounceMdnsEntry(); err != nil {
 		logging.Log().Debug("mdns: changing mdns entry failed", err)
+		// the previous announcement is still live
+		m.setIsServiceAnnounce(true)
 		return
 	}
 
-	if oldInstanceID != "" && oldInstanceID != m.instanceID {
+	if oldInstanceID != "" && oldInstanceID != m.announcedInstanceID() {
 		_ = m.mdnsProvider.UnannounceService(oldInstanceID)
 	}
 }
@@ -989,7 +1043,7 @@ func (m *MdnsManager) processShipPairingMdnsEntry(elements map[string]string, se
 	}
 
 	// check for mandatory text elements
-	mapItems := []string{"txtvers", "parType", "forId", "forPar", "trustId", "trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
+	mapItems := []string{txtversKey, "parType", "forId", "forPar", "trustId", "trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
 	for _, item := range mapItems {
 		if _, ok := elements[strings.ToLower(item)]; !ok {
 			logging.Log().Debug("mdns: pairing - missing mandatory element", item, serviceName)
@@ -997,7 +1051,7 @@ func (m *MdnsManager) processShipPairingMdnsEntry(elements map[string]string, se
 		}
 	}
 
-	txtvers := elements["txtvers"]
+	txtvers := elements[txtversKey]
 	// Validate txtvers value (must be "1" per SHIP spec)
 	if txtvers != "1" {
 		logging.Log().Debug("mdns: pairing - invalid txtvers value", txtvers, serviceName)
@@ -1110,7 +1164,7 @@ func isUpperHexOfLength(v string, n int) bool {
 // processShipMdnsEntry processes a standard _ship._tcp mDNS entry (original processMdnsEntry logic)
 func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceName, host string, addresses []net.IP, port int, remove bool) {
 	// check for mandatory text elements
-	mapItems := []string{"txtvers", "id", "path", "ski", "register"}
+	mapItems := []string{txtversKey, "id", "path", "ski", "register"}
 	for _, item := range mapItems {
 		if _, ok := elements[item]; !ok {
 			logging.Log().Debug("mdns: txt - missing mandatory element", item)
@@ -1118,7 +1172,7 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 		}
 	}
 
-	txtvers := elements["txtvers"]
+	txtvers := elements[txtversKey]
 	// value of mandatory txtvers has to be 1 or the response be ignored: SHIP 7.3.2
 	if txtvers != "1" {
 		logging.Log().Debug("mdns: txt - unknown txtvers", txtvers)
@@ -1191,7 +1245,7 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 	if remove && exists {
 		updated = true
 		// remove
-		// there will be a remove for each address with avahi, but we'll delete it right away
+		// the provider reports a remove only once the service is gone on all interfaces
 		m.removeMdnsEntry(serviceName)
 
 		logging.Log().Debug("mdns: remove - ski:", ski, "name:", serviceName, "brand:", brand, "model:", model, "typ:", deviceType, "serial:", serial, "categories:", categoriesStr, "identifier:", identifier, "register:", register, "host:", host, "port:", port, "addresses:", addresses)
@@ -1391,7 +1445,7 @@ func (m *MdnsManager) AnnouncePairingService(txtRecord *api.ShipPairingTXT) (str
 
 	txtArray := m.convertPairingTXTToArray(txtRecord)
 
-	providerID, err := provider.AnnounceService(shipPairingZeroConfServiceType, serviceName, m.port, txtArray)
+	providerID, err := provider.AnnounceService(shipPairingZeroConfServiceType, serviceName, shipPairingZeroConfPort, txtArray)
 	if err != nil {
 		logging.Log().Debug("mdns: AnnouncePairingService - provider.AnnounceService failed:", err)
 		return "", fmt.Errorf("failed to announce pairing service: %w", err)
@@ -1508,7 +1562,7 @@ func (m *MdnsManager) IsPairingServiceAnnounced() bool {
 // convertPairingTXTToArray converts ShipPairingTXT to string array for provider (fixed per sub-agent review)
 func (m *MdnsManager) convertPairingTXTToArray(txtRecord *api.ShipPairingTXT) []string {
 	// Fixed ordering per SHIP spec section 7.4
-	fieldOrder := []string{"txtvers", "parType", "forId", "forPar", "trustId",
+	fieldOrder := []string{txtversKey, "parType", "forId", "forPar", "trustId",
 		"trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
 
 	txtMap := txtRecord.ToMap()
@@ -1522,22 +1576,4 @@ func (m *MdnsManager) convertPairingTXTToArray(txtRecord *api.ShipPairingTXT) []
 	}
 
 	return txtArray
-}
-
-// SimulatePairingDiscovery simulates the discovery of a pairing service for testing.
-// Routes the TXT record through the same wire-encode → parseTxt pipeline that
-// production providers use, so the simulator delivers identically normalized
-// input to processShipPairingMdnsEntry.
-func (m *MdnsManager) SimulatePairingDiscovery(txtRecord *api.ShipPairingTXT) {
-	if txtRecord == nil {
-		return
-	}
-
-	elements, ok := parseTxt(m.convertPairingTXTToArray(txtRecord))
-	if !ok {
-		return
-	}
-
-	// Process the simulated discovery
-	m.processShipPairingMdnsEntry(elements, "servicename", false)
 }

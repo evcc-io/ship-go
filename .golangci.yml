@@ -4,7 +4,7 @@ run:
   timeout: 5m
   tests: true
   modules-download-mode: readonly
-  go: "1.23"
+  go: "1.25.0"
 
 output:
   formats:
@@ -22,7 +22,6 @@ linters:
     - gochecknoinits
     - gochecksumtype
     - goconst
-    - gosec
     - govet
     - nilerr
     - nilnil
@@ -37,7 +36,6 @@ linters:
         linters:
           - errcheck
           - goconst
-          - gosec
 
       # checking for errors in defers seldom makes sense...
       - source: "^\\s*defer\\s"

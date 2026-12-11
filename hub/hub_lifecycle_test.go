@@ -402,8 +402,9 @@ func TestHub_StartShipConnection_ClosedBeforeRegistration(t *testing.T) {
 				socket.Conn = c
 				return socket, nil
 			}}
-			conn, _, err := dialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
 			require.NoError(t, err)
+			_ = resp.Body.Close()
 
 			// Holding muxReg stops Run before its first write, until the socket is closed.
 			// Run then fails synchronously and the close is handled before registration.
@@ -433,4 +434,29 @@ func TestHub_StartShipConnection_ClosedBeforeRegistration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHub_Lifecycle_PairingInitFailureReleasesPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+
+	hubReader := mocks.NewHubReaderInterface(t)
+	// plain mDNS mock lacks MdnsPairingInterface, so pairing init fails
+	mdnsService := mocks.NewMdnsInterface(t)
+	mdnsService.EXPECT().Start(mock.Anything, mock.Anything).Return(nil)
+	mdnsService.EXPECT().Shutdown().Return().Once()
+
+	certificate, _ := cert.CreateCertificate("unit", "org", "DE", "CN")
+	localService, _ := api.NewServiceDetails("localSKI", "", "")
+	hub, err := NewHub(hubReader, mdnsService, port, certificate, localService, &api.PairingConfig{Mode: api.PairingModeAnnouncer}, nil)
+	require.NoError(t, err)
+
+	require.Error(t, hub.Start())
+	assert.False(t, hub.hasStarted)
+
+	l2, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	require.NoError(t, err, "port still bound after failed Start")
+	require.NoError(t, l2.Close())
 }

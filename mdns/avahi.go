@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,8 +43,7 @@ type AvahiProvider struct {
 	setupSuccessful bool
 	listenerRunning bool
 
-	pairingMode     api.PairingMode // The pairing mode
-	mdnsServiceData *mdnsServiceData
+	pairingMode api.PairingMode // The pairing mode
 
 	resolveCB api.MdnsResolveCB
 
@@ -159,6 +159,12 @@ func (a *AvahiProvider) start(pairingMode api.PairingMode, autoReconnect bool, c
 		a.avServer.Shutdown()
 		return false
 	}
+
+	// the new browsers report all existing service instances again,
+	// so drop instances of a previous browser whose remove events will never arrive
+	a.muxEl.Lock()
+	a.serviceElements = make(map[string]map[string]string)
+	a.muxEl.Unlock()
 
 	// instead of limiting search on specific allowed interfaces, we allow all and filter the results
 	// Browse for _ship._tcp services
@@ -285,10 +291,6 @@ func (a *AvahiProvider) avahiCallback(event avahi.Event) {
 	// the server was shutdown, set it to nil so we don't try to call free functions
 	// on shutting down a currently running resolve
 	cb := a.resolveCB
-	var serviceData *mdnsServiceData
-	if a.mdnsServiceData != nil {
-		serviceData = a.mdnsServiceData
-	}
 
 	// Keep instanceEntryGroups: the stale entry group objects will be freed in
 	// attemptReconnect after the new entry group is committed (create-then-swap).
@@ -308,11 +310,11 @@ func (a *AvahiProvider) avahiCallback(event avahi.Event) {
 	a.reconnectMux.Unlock()
 
 	// try to reconnect until successull
-	go a.attemptReconnect(cb, serviceData)
+	go a.attemptReconnect(cb)
 }
 
 // attempt to reconnect to the avahi daemon with exponential backoff
-func (a *AvahiProvider) attemptReconnect(cb api.MdnsResolveCB, serviceData *mdnsServiceData) {
+func (a *AvahiProvider) attemptReconnect(cb api.MdnsResolveCB) {
 	defer func() {
 		// Clear the reconnection flag when done
 		a.reconnectMux.Lock()
@@ -371,42 +373,27 @@ func (a *AvahiProvider) attemptReconnect(cb api.MdnsResolveCB, serviceData *mdns
 		}
 		a.mux.Unlock()
 
-		// restoredShipServices tracks service names already re-announced for the
-		// legacy compatibility check below (keyed by service name).
-		restoredShipServices := make(map[string]bool)
-
-		for instanceID, serviceState := range statesToRestore {
-			// Capture service type before any map deletions below
-			serviceType := "_shippairing._tcp" // Default fallback
-			if instanceInfo, exists := a.serviceInstances[instanceID]; exists {
-				serviceType = instanceInfo.ServiceType
+		for instanceID := range statesToRestore {
+			// re-announce under the same instance ID, unless it was unannounced meanwhile
+			a.mux.Lock()
+			serviceState, exists := a.instanceStates[instanceID]
+			instanceInfo, ok := a.serviceInstances[instanceID]
+			if !exists || !ok {
+				a.mux.Unlock()
+				continue
 			}
-			if _, err := a.AnnounceService(serviceType, serviceState.Name, serviceState.Port, serviceState.Txt); err != nil {
+			entryGroup, err := a.newEntryGroup(instanceID, instanceInfo.ServiceType, serviceState.Name, serviceState.Port, serviceState.Txt)
+			if err != nil {
+				a.mux.Unlock()
 				logging.Log().Debugf("mdns: avahi - error re-announcing service %s: %v", serviceState.Name, err)
 				continue
 			}
-			// create-then-swap: new entry group is now committed; release the stale
-			// (disconnected-server) entry group and remove the old instance ID.
-			// AnnounceService has already registered a new instance ID for this service.
-			a.mux.Lock()
+			// create-then-swap: release the stale (disconnected-server) entry group
 			if oldEG, ok := a.instanceEntryGroups[instanceID]; ok {
 				a.avServer.EntryGroupFree(oldEG)
-				delete(a.instanceEntryGroups, instanceID)
 			}
-			delete(a.instanceStates, instanceID)
-			delete(a.serviceInstances, instanceID)
+			a.instanceEntryGroups[instanceID] = entryGroup
 			a.mux.Unlock()
-
-			if serviceType == shipZeroConfServiceType {
-				restoredShipServices[serviceState.Name] = true
-			}
-		}
-
-		// Legacy compatibility: also restore from serviceData if available and not already restored
-		if serviceData != nil && !restoredShipServices[serviceData.Name] {
-			if _, err := a.AnnounceService(shipZeroConfServiceType, serviceData.Name, serviceData.Port, serviceData.Txt); err != nil {
-				logging.Log().Debug("mdns: avahi - error re-announcing legacy service:", err)
-			}
 		}
 
 		return
@@ -476,10 +463,26 @@ func (a *AvahiProvider) processService(service avahi.Service, remove bool, cb ap
 func (a *AvahiProvider) processRemovedService(service avahi.Service, cb api.MdnsResolveCB) error {
 	logging.Log().Tracef("mdns: avahi - process remove service: %v", service)
 
-	// get the elements for the service
-	a.muxEl.RLock()
-	elements := a.serviceElements[getServiceUniqueKey(service)]
-	a.muxEl.RUnlock()
+	// avahi reports a service instance per interface and protocol,
+	// the service is only gone once all of its instances are removed
+	key := getServiceUniqueKey(service)
+	servicePrefix := fmt.Sprintf("%s-%s-%s-", service.Name, service.Type, service.Domain)
+
+	a.muxEl.Lock()
+	elements := a.serviceElements[key]
+	delete(a.serviceElements, key)
+	remaining := false
+	for k := range a.serviceElements {
+		if strings.HasPrefix(k, servicePrefix) {
+			remaining = true
+			break
+		}
+	}
+	a.muxEl.Unlock()
+
+	if remaining {
+		return nil
+	}
 
 	cb(elements, service.Name, service.Host, service.Type, nil, -1, true)
 
@@ -497,9 +500,8 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 		return fmt.Errorf("duplicate keys in txt record: %v", txt)
 	}
 
-	if !validateTxtversOrder(txt) {
-		return fmt.Errorf("invalid order - must lead with txtvers: %v", txt)
-	}
+	// avahi does not keep the wire order of TXT strings, so "txtvers must be
+	// the first key" (Pairing Service 5.4) is only enforced by the zeroconf provider
 
 	logging.Log().Trace("mdns: avahi - process add service:", service.Name, service.Type, service.Domain, service.Host, service.Address, service.Port, elements)
 
@@ -542,38 +544,11 @@ func (a *AvahiProvider) AnnounceService(serviceType, serviceName string, port in
 	a.instanceCounter++
 	instanceID := strconv.Itoa(a.instanceCounter)
 
-	// Create dedicated EntryGroup for this instance - no sharing
-	entryGroup, err := a.avServer.EntryGroupNew()
+	entryGroup, err := a.newEntryGroup(instanceID, serviceType, serviceName, port, txt)
 	if err != nil {
-		return "", fmt.Errorf("failed to create entry group for instance %s: %w", instanceID, err)
+		return "", err
 	}
 	a.instanceEntryGroups[instanceID] = entryGroup
-
-	// Convert TXT records to Avahi format ([][]byte)
-	btxt := make([][]byte, len(txt))
-	for i, t := range txt {
-		btxt[i] = []byte(t)
-	}
-
-	// Add service to the dedicated EntryGroup
-	// Note: For _shippairing._tcp, we use the same port as the SHIP server since pairing connects to the same WebSocket endpoint
-	for _, iface := range a.getIfaceIndexes() {
-		err := entryGroup.AddService(iface, avahi.ProtoUnspec, 0, serviceName, serviceType, shipZeroConfDomain, "", uint16(port), btxt) // #nosec G115
-		if err != nil {
-			// Clean up the EntryGroup we just created since AddService failed
-			a.avServer.EntryGroupFree(entryGroup)
-			delete(a.instanceEntryGroups, instanceID)
-			return "", fmt.Errorf("failed to add %s service: %w", serviceType, err)
-		}
-	}
-
-	// Commit the EntryGroup
-	if err := entryGroup.Commit(); err != nil {
-		// Clean up the EntryGroup we just created since Commit failed
-		a.avServer.EntryGroupFree(entryGroup)
-		delete(a.instanceEntryGroups, instanceID)
-		return "", fmt.Errorf("failed to commit %s service: %w", serviceType, err)
-	}
 
 	// Store service data for this instance only after successful commit
 	a.instanceStates[instanceID] = &mdnsServiceData{
@@ -590,16 +565,77 @@ func (a *AvahiProvider) AnnounceService(serviceType, serviceName string, port in
 		Txt:         txt,
 	}
 
-	// For _ship._tcp, also store legacy reconnection data for compatibility
-	if serviceType == shipZeroConfServiceType {
-		a.mdnsServiceData = &mdnsServiceData{
-			Name: serviceName,
-			Port: port,
-			Txt:  txt,
+	return instanceID, nil
+}
+
+// newEntryGroup creates and commits a dedicated EntryGroup for one instance, requires a.mux to be held
+func (a *AvahiProvider) newEntryGroup(instanceID, serviceType, serviceName string, port int, txt []string) (avahi.EntryGroupInterface, error) {
+	entryGroup, err := a.avServer.EntryGroupNew()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create entry group for instance %s: %w", instanceID, err)
+	}
+
+	// Convert TXT records to Avahi format ([][]byte)
+	btxt := make([][]byte, len(txt))
+	for i, t := range txt {
+		btxt[i] = []byte(t)
+	}
+
+	// Add service to the dedicated EntryGroup
+	// Note: For _shippairing._tcp, we use the same port as the SHIP server since pairing connects to the same WebSocket endpoint
+	for _, iface := range a.getIfaceIndexes() {
+		err := entryGroup.AddService(iface, avahi.ProtoUnspec, 0, serviceName, serviceType, shipZeroConfDomain, "", uint16(port), btxt) // #nosec G115
+		if err != nil {
+			// Clean up the EntryGroup we just created since AddService failed
+			a.avServer.EntryGroupFree(entryGroup)
+			return nil, fmt.Errorf("failed to add %s service: %w", serviceType, err)
+		}
+
+		if err := setAvahiServiceTTL(entryGroup, iface, serviceName, serviceType, btxt); err != nil {
+			a.avServer.EntryGroupFree(entryGroup)
+			return nil, fmt.Errorf("failed to set %s record TTL: %w", serviceType, err)
 		}
 	}
 
-	return instanceID, nil
+	// Commit the EntryGroup
+	if err := entryGroup.Commit(); err != nil {
+		// Clean up the EntryGroup we just created since Commit failed
+		a.avServer.EntryGroupFree(entryGroup)
+		return nil, fmt.Errorf("failed to commit %s service: %w", serviceType, err)
+	}
+
+	return entryGroup, nil
+}
+
+// updateServiceTxt changes the TXT record of an announced instance in place
+func (a *AvahiProvider) updateServiceTxt(instanceID string, txt []string) error {
+	a.mux.Lock()
+	defer a.mux.Unlock()
+
+	entryGroup, ok := a.instanceEntryGroups[instanceID]
+	instance, exists := a.serviceInstances[instanceID]
+	state, stored := a.instanceStates[instanceID]
+	if !ok || !exists || !stored {
+		return fmt.Errorf("instance %s not found", instanceID)
+	}
+
+	btxt := make([][]byte, len(txt))
+	for i, t := range txt {
+		btxt[i] = []byte(t)
+	}
+
+	for _, iface := range a.getIfaceIndexes() {
+		// not UpdateServiceTxt: avahi would publish the new TXT record with its 4500 s default TTL
+		if err := setAvahiServiceTxt(entryGroup, iface, instance.ServiceName, avahiTypeLabels(instance.ServiceType), btxt); err != nil {
+			return fmt.Errorf("failed to update %s TXT record: %w", instance.ServiceType, err)
+		}
+	}
+
+	// keep the reconnect data current
+	instance.Txt = txt
+	state.Txt = txt
+
+	return nil
 }
 
 // UnannounceService removes a service instance by its instance ID
@@ -626,4 +662,77 @@ func (a *AvahiProvider) UnannounceService(instanceID string) error {
 	delete(a.serviceInstances, instanceID)
 
 	return nil
+}
+
+// SHIP Pairing Service 5.3: the mDNS TTL SHOULD be 120 s. AddService has no TTL argument, so avahi
+// publishes the SRV record with 120 s but the PTR and TXT records with AVAHI_DEFAULT_TTL (4500 s).
+// These are overwritten in place with AddRecord(PublishUpdate), which replaces the existing entry of
+// the same group instead of adding a second one.
+const (
+	avahiRecordTTL = 120
+	dnsClassIN     = 1
+	dnsTypePTR     = 12
+	dnsTypeTXT     = 16
+)
+
+// setAvahiServiceTTL republishes the PTR, service enumeration PTR and TXT records created by AddService with avahiRecordTTL
+func setAvahiServiceTTL(eg avahi.EntryGroupInterface, iface int32, name, serviceType string, txt [][]byte) error {
+	typeLabels := avahiTypeLabels(serviceType)
+	enumLabels := append([]string{"_services", "_dns-sd", "_udp"}, avahiTypeLabels("")...)
+
+	// same flags (none) as avahi's own PTR records
+	if err := eg.AddRecord(iface, avahi.ProtoUnspec, avahi.PublishUpdate, strings.Join(typeLabels, "."), dnsClassIN, dnsTypePTR, avahiRecordTTL, dnsWireName(append([]string{name}, typeLabels...))); err != nil {
+		return err
+	}
+	if err := eg.AddRecord(iface, avahi.ProtoUnspec, avahi.PublishUpdate, strings.Join(enumLabels, "."), dnsClassIN, dnsTypePTR, avahiRecordTTL, dnsWireName(typeLabels)); err != nil {
+		return err
+	}
+
+	return setAvahiServiceTxt(eg, iface, name, typeLabels, txt)
+}
+
+// setAvahiServiceTxt replaces the TXT record of a service with the same flags avahi's UpdateServiceTxt uses, but with avahiRecordTTL
+func setAvahiServiceTxt(eg avahi.EntryGroupInterface, iface int32, name string, typeLabels []string, txt [][]byte) error {
+	var rdata []byte
+	if len(txt) == 0 {
+		rdata = []byte{0} // RFC 6763 6.1 empty TXT record; avahi rejects empty rdata
+	}
+	for _, t := range txt {
+		t = t[:min(len(t), 255)] // avahi truncates TXT strings the same way
+		rdata = append(append(rdata, byte(len(t))), t...)
+	}
+
+	recordName := avahiEscapeLabel(name) + "." + strings.Join(typeLabels, ".")
+	return eg.AddRecord(iface, avahi.ProtoUnspec, avahi.PublishUnique|avahi.PublishUpdate, recordName, dnsClassIN, dnsTypeTXT, avahiRecordTTL, rdata)
+}
+
+// avahiTypeLabels returns the DNS labels of serviceType in shipZeroConfDomain
+func avahiTypeLabels(serviceType string) []string {
+	return strings.FieldsFunc(serviceType+"."+shipZeroConfDomain, func(r rune) bool { return r == '.' })
+}
+
+// dnsWireName encodes labels as an uncompressed DNS name (RFC 1035 3.1)
+func dnsWireName(labels []string) []byte {
+	var b []byte
+	for _, l := range labels {
+		b = append(append(b, byte(len(l))), l...)
+	}
+	return append(b, 0)
+}
+
+// avahiEscapeLabel mirrors avahi_escape_label so the record name matches the one AddService built
+func avahiEscapeLabel(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		switch {
+		case c == '.' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "\\%03d", c)
+		}
+	}
+	return b.String()
 }

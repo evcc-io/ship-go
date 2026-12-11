@@ -35,7 +35,6 @@ var connectionInitiationDelayTimeRanges = []connectionInitiationDelayTimeRange{
 type announcementState struct {
 	target    api.PairingTarget
 	announcer api.PairingAnnouncerInterface
-	startTime time.Time
 }
 
 // handling the server and all connections to remote services
@@ -50,6 +49,10 @@ type Hub struct {
 	// the raw socket so an incoming connection can retire the dial synchronously,
 	// see SHIP 12.2.2 and hub_connections_dialstate.go
 	connectionsInitiating map[string]*dialState
+
+	// at most one connection per SKI held back on the smaller-SKI side of a double
+	// connection, before its SHIP handshake (SHIP 12.2.2). Guarded by muxCon, see parkConnection
+	parked map[string]*parkedConnection
 
 	// set by Shutdown under muxCon: no further connection attempts, and a connection established afterwards is not registered
 	shutDown bool
@@ -245,6 +248,13 @@ func (h *Hub) Start() error {
 	if pairingMode != api.PairingModeOff {
 		// Initialize service if not already done (in case of programmatic setup)
 		if err := h.initializePairingServiceWithConfig(h.pairingConfig); err != nil {
+			// Release port and mDNS so Start can be retried
+			h.mdns.Shutdown()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if shutdownErr := h.httpServer.Shutdown(ctx); shutdownErr != nil {
+				logging.Log().Error("failed to shutdown HTTP server after pairing error:", shutdownErr)
+			}
 			return fmt.Errorf("failed to initialize pairing: %w", err)
 		}
 
@@ -365,7 +375,13 @@ func (h *Hub) Shutdown() {
 	// before the timers are stopped: a callback that fired already must not dial any more
 	h.muxCon.Lock()
 	h.shutDown = true
+	parked := h.parked
+	h.parked = nil
 	h.muxCon.Unlock()
+
+	for _, p := range parked {
+		h.closeParked(p, "hub shutdown")
+	}
 
 	// Cancel all pending connection delay timers
 	h.muxTimers.Lock()
@@ -590,48 +606,6 @@ func foldInto(dst, src *api.ServiceDetails) {
 	}
 }
 
-// addService preserves the historical bool-returning API by delegating to
-// mergeOrAddService. Returns false only when the candidate is nil or its
-// identifiers conflict with an existing entry.
-func (h *Hub) addService(service *api.ServiceDetails) bool {
-	if service == nil {
-		return false
-	}
-	_, err := h.mergeOrAddService(service)
-	return err == nil
-}
-
-// remove a service from remote services
-//
-// Identifier comparison matches the lookup semantics of
-// ServiceForIdentifierFull: the SKI is normalized and the fingerprint is
-// compared case-insensitively.
-//
-// Parameters:
-//   - ski: The SKI (Subject Key Identifier) of the service. Required if fingerprint is not provided
-//   - fingerprint: The expected certificate fingerprint of the service. Required if SKI is not provided
-func (h *Hub) removeService(ski, fingerprint string) {
-	ski = util.NormalizeSKI(ski)
-	if ski == "" && fingerprint == "" {
-		return
-	}
-
-	h.muxReg.Lock()
-	defer h.muxReg.Unlock()
-
-	for i, service := range h.remoteServices {
-		if ski != "" && service.SKI() != ski {
-			continue
-		}
-		if fingerprint != "" && !strings.EqualFold(service.Fingerprint(), fingerprint) {
-			continue
-		}
-
-		h.remoteServices = append(h.remoteServices[:i], h.remoteServices[i+1:]...)
-		return
-	}
-}
-
 // removeServiceEntry removes the exact registry entry, regardless of which
 // identifiers it carries. Use this when the entry was already located via a
 // lookup — re-deriving it from identifiers can miss (or hit a different
@@ -643,6 +617,28 @@ func (h *Hub) removeServiceEntry(target *api.ServiceDetails) {
 
 	h.muxReg.Lock()
 	defer h.muxReg.Unlock()
+
+	for i, service := range h.remoteServices {
+		if service == target {
+			h.remoteServices = append(h.remoteServices[:i], h.remoteServices[i+1:]...)
+			return
+		}
+	}
+}
+
+// removeUntrustedServiceEntry removes target unless it is trusted or holds pairing UI state.
+// Checked under muxReg so a concurrent RegisterRemoteService keeps the entry.
+func (h *Hub) removeUntrustedServiceEntry(target *api.ServiceDetails) {
+	h.muxReg.Lock()
+	defer h.muxReg.Unlock()
+
+	if target.Trusted() {
+		return
+	}
+	switch target.ConnectionStateDetail().State() {
+	case api.ConnectionStateQueued, api.ConnectionStateReceivedPairingRequest:
+		return
+	}
 
 	for i, service := range h.remoteServices {
 		if service == target {
@@ -883,11 +879,6 @@ func (h *Hub) callDeviceAutoTrustRemovedCallback(service *api.ServiceDetails, re
 
 // New ServiceIdentity-based interface implementations
 
-// serviceFor is an internal helper to find ServiceDetails by ServiceIdentity
-func (h *Hub) serviceFor(identity api.ServiceIdentity) *api.ServiceDetails {
-	return h.ServiceForIdentifierFull(identity.SKI, identity.Fingerprint, identity.ShipID)
-}
-
 // ServiceForIdentifier finds a service by SKI and/or fingerprint.
 // If multiple entries match (split-state from a previous bug or persistence
 // rehydration), the trusted entry wins.
@@ -923,7 +914,7 @@ func (h *Hub) ServiceForIdentifierFull(ski, fingerprint, shipID string) *api.Ser
 		skiMatch := (ski != "" && sSKI == ski)
 		fpMatch := (fpUpper != "" && sFP == fpUpper)
 		shipMatch := (shipID != "" && sShip == shipID)
-		if !(skiMatch || fpMatch || shipMatch) {
+		if !skiMatch && !fpMatch && !shipMatch {
 			continue
 		}
 

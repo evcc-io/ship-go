@@ -35,6 +35,7 @@ const (
 	PairingModeAutoFirst                    // Auto-approve first N devices, then manual
 
 	whitelistCommand = "whitelist"
+	unknown          = "Unknown"
 )
 
 // DeviceWhitelist represents a list of trusted device identifiers
@@ -185,9 +186,9 @@ func (p *PairingHubReader) AllowWaitingForTrust(identity api.ServiceIdentity) bo
 	if !exists {
 		service = api.RemoteMdnsService{
 			Ski:   ski,
-			Brand: "Unknown",
-			Model: "Unknown",
-			Type:  "Unknown",
+			Brand: unknown,
+			Model: unknown,
+			Type:  unknown,
 		}
 	}
 
@@ -399,7 +400,7 @@ func (p *PairingHubReader) getPairingModeString() string {
 	case PairingModeAutoFirst:
 		return fmt.Sprintf("Auto-approve first %d devices", p.maxAutoApprove)
 	default:
-		return "Unknown"
+		return unknown
 	}
 }
 

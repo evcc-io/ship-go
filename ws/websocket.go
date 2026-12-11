@@ -42,6 +42,9 @@ type WebsocketConnection struct {
 
 	remoteSki string
 
+	// signalled by the pong handler, see IsAlive
+	pong chan struct{}
+
 	// Goroutine lifecycle management
 	pumpsWg sync.WaitGroup
 
@@ -57,6 +60,7 @@ func NewWebsocketConnection(conn *websocket.Conn, remoteSki string) *WebsocketCo
 		conn:                  conn,
 		remoteSki:             remoteSki,
 		connectionClosedError: nil,
+		pong:                  make(chan struct{}, 1),
 	}
 }
 
@@ -108,10 +112,10 @@ func (w *WebsocketConnection) writeShipPump() {
 			// ReportConnectionError is the only route from here to
 			// ShipConnection.CloseConnection and thus to Hub.HandleConnectionClosed.
 			// Without it the dead connection stays registered - and readShipPump will not
-			// make up for it, because w.close() has marked the connection closed and its
+			// make up for it, because w.shutdown() has marked the connection closed and its
 			// own loop then exits silently.
 			report := !w.isConnClosed()
-			w.close()
+			w.shutdown(false)
 			if report {
 				err := fmt.Errorf("panic while writing a message to %s: %v", w.remoteSki, r)
 				w.setConnClosedError(err)
@@ -174,6 +178,41 @@ func (w *WebsocketConnection) handlePing() {
 	_ = w.writeMessage(websocket.PingMessage, nil)
 }
 
+// IsAlive sends a ping and reports whether the peer answers with a pong within timeout.
+// The pong is picked up by readShipPump, so the connection has to be running.
+func (w *WebsocketConnection) IsAlive(timeout time.Duration) bool {
+	// drop a pong that answered an earlier ping
+	select {
+	case <-w.pong:
+	default:
+	}
+
+	if w.isConnClosed() {
+		return false
+	}
+
+	// the write can block on a stalled socket for up to writeWait, the timeout bounds it too
+	deadline := time.After(timeout)
+	sent := make(chan bool, 1)
+	go func() { sent <- w.writeMessage(websocket.PingMessage, nil) }()
+
+	select {
+	case ok := <-sent:
+		if !ok {
+			return false
+		}
+	case <-deadline:
+		return false
+	}
+
+	select {
+	case <-w.pong:
+		return true
+	case <-deadline:
+		return false
+	}
+}
+
 func (w *WebsocketConnection) closeWithError(err error, reason string) {
 	logging.Log().Debug(w.remoteSki, reason, err)
 	w.setConnClosedError(err)
@@ -194,7 +233,7 @@ func (w *WebsocketConnection) readShipPump() {
 			// registered and the SKI is never dialled or accepted again.
 			// As with the read error path, stay quiet if the connection was closed anyway.
 			report := !w.isConnClosed()
-			w.close()
+			w.shutdown(false)
 			if report {
 				err := fmt.Errorf("panic while handling a message from %s: %v", w.remoteSki, r)
 				w.setConnClosedError(err)
@@ -203,7 +242,14 @@ func (w *WebsocketConnection) readShipPump() {
 		}
 	}()
 	_ = w.conn.SetReadDeadline(time.Now().Add(pongWait))
-	w.conn.SetPongHandler(func(string) error { _ = w.conn.SetReadDeadline(time.Now().Add(pongWait)); return nil })
+	w.conn.SetPongHandler(func(string) error {
+		_ = w.conn.SetReadDeadline(time.Now().Add(pongWait))
+		select {
+		case w.pong <- struct{}{}:
+		default:
+		}
+		return nil
+	})
 
 	for {
 		if w.isConnClosed() {
@@ -218,7 +264,7 @@ func (w *WebsocketConnection) readShipPump() {
 
 		if err != nil {
 			logging.Log().Debug(w.remoteSki, "websocket read error: ", err)
-			w.close()
+			w.shutdown(false)
 			w.setConnClosedError(err)
 			w.dataProcessing.ReportConnectionError(err)
 			return
@@ -253,6 +299,11 @@ func (w *WebsocketConnection) readWebsocketMessage() ([]byte, error) {
 		return nil, err
 	}
 
+	if msgType == websocket.TextMessage {
+		// SHIP 10.3: text frames terminate the connection with 1003
+		_ = w.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseUnsupportedData, ""), time.Now().Add(writeWait))
+	}
+
 	if err := w.checkWebsocketMessage(msgType, b); err != nil {
 		return nil, err
 	}
@@ -272,8 +323,14 @@ func (w *WebsocketConnection) checkWebsocketMessage(msgType int, data []byte) er
 	return nil
 }
 
-// close the current websocket connection
+// close the current websocket connection and wait for the pumps to exit
 func (w *WebsocketConnection) close() {
+	w.shutdown(true)
+}
+
+// shutdown closes the websocket connection. The pumps pass waitForPumps=false: waiting for
+// pumpsWg from inside a pump can only end in the timeout, as the caller itself is counted.
+func (w *WebsocketConnection) shutdown(waitForPumps bool) {
 	w.shutdownOnce.Do(func() {
 		if w.isConnClosed() {
 			return
@@ -289,6 +346,10 @@ func (w *WebsocketConnection) close() {
 		// Then unblock the write pump too, in case it's not already stopping via CloseDataConnection
 		w.stopShipWrites(0, "")
 
+		if !waitForPumps {
+			return
+		}
+
 		// Wait for pumps to finish with a timeout
 		done := make(chan struct{})
 		go func() {
@@ -299,7 +360,7 @@ func (w *WebsocketConnection) close() {
 		select {
 		case <-done:
 			// Pumps exited cleanly
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(pumpsExitTimeout):
 			// Timeout waiting for pumps
 			logging.Log().Debug(w.remoteSki, "timeout waiting for pump goroutines to exit")
 		}

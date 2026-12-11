@@ -300,6 +300,7 @@ func (s *IssuesSuite) Test_AvahiAnnounceMutexReleasedOnAllErrorPaths() {
 	s.Run("EntryGroupNew_fails", func() {
 		avahiMock := avahiMocks.NewServerInterface(s.T())
 		entryGroupMock := avahiMocks.NewEntryGroupInterface(s.T())
+		expectAvahiTTLRecords(entryGroupMock)
 
 		sut := NewAvahiProvider([]int32{1})
 		sut.avServer = avahiMock
@@ -336,6 +337,7 @@ func (s *IssuesSuite) Test_AvahiAnnounceMutexReleasedOnAllErrorPaths() {
 	s.Run("AddService_fails", func() {
 		avahiMock := avahiMocks.NewServerInterface(s.T())
 		entryGroupMock := avahiMocks.NewEntryGroupInterface(s.T())
+		expectAvahiTTLRecords(entryGroupMock)
 
 		sut := NewAvahiProvider([]int32{1})
 		sut.avServer = avahiMock
@@ -353,6 +355,7 @@ func (s *IssuesSuite) Test_AvahiAnnounceMutexReleasedOnAllErrorPaths() {
 
 		// Second call: must not deadlock
 		entryGroupMock2 := avahiMocks.NewEntryGroupInterface(s.T())
+		expectAvahiTTLRecords(entryGroupMock2)
 		avahiMock.EXPECT().EntryGroupNew().Return(entryGroupMock2, nil).Once()
 		entryGroupMock2.EXPECT().AddService(
 			mock.Anything, mock.Anything, mock.Anything,
@@ -379,6 +382,7 @@ func (s *IssuesSuite) Test_AvahiAnnounceMutexReleasedOnAllErrorPaths() {
 	s.Run("Commit_fails", func() {
 		avahiMock := avahiMocks.NewServerInterface(s.T())
 		entryGroupMock := avahiMocks.NewEntryGroupInterface(s.T())
+		expectAvahiTTLRecords(entryGroupMock)
 
 		sut := NewAvahiProvider([]int32{1})
 		sut.avServer = avahiMock
@@ -397,6 +401,7 @@ func (s *IssuesSuite) Test_AvahiAnnounceMutexReleasedOnAllErrorPaths() {
 
 		// Second call: must not deadlock
 		entryGroupMock2 := avahiMocks.NewEntryGroupInterface(s.T())
+		expectAvahiTTLRecords(entryGroupMock2)
 		avahiMock.EXPECT().EntryGroupNew().Return(entryGroupMock2, nil).Once()
 		entryGroupMock2.EXPECT().AddService(
 			mock.Anything, mock.Anything, mock.Anything,
@@ -621,11 +626,6 @@ func (s *IssuesSuite) Test_SetAutoAcceptUsesCreateThenSwap() {
 		"new AnnounceService must run before UnannounceService(old) — create-then-swap avoids goodbye gap")
 }
 
-// Helper: verify avahi.InterfaceUnspec is what we expect
-func init() {
-	_ = avahi.InterfaceUnspec // ensure import is used
-}
-
 // ---------------------------------------------------------------------
 // Avahi deadlock (#78).
 //
@@ -653,6 +653,7 @@ func (s *IssuesSuite) Test_AvahiAnnounceDoesNotDeadlockChanListener() {
 	avahiMock := avahiMocks.NewServerInterface(s.T())
 	serviceBrowserMock := avahiMocks.NewServiceBrowserInterface(s.T())
 	entryGroupMock := avahiMocks.NewEntryGroupInterface(s.T())
+	expectAvahiTTLRecords(entryGroupMock)
 
 	sut := NewAvahiProvider([]int32{1})
 	sut.avServer = avahiMock

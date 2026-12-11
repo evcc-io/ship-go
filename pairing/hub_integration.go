@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
@@ -26,7 +25,6 @@ const (
 type PairingConfiguration struct {
 	Mode    PairingMode
 	Secret  api.PairingSecret
-	Timeout time.Duration
 	Enabled bool
 }
 
@@ -51,9 +49,8 @@ type PairingAnnouncer struct {
 	localCert *x509.Certificate
 
 	// Configuration
-	config     *PairingConfiguration
-	autoaccept bool
-	enabled    bool
+	config  *PairingConfiguration
+	enabled bool
 
 	// Current announcement state (protected by mutex)
 	currentTarget     api.PairingTarget
@@ -232,29 +229,10 @@ func (p *PairingAnnouncer) GetPairingServiceStatus() PairingServiceStatus {
 	}
 }
 
-// SetAutoAccept sets the auto-accept mode
-func (p *PairingAnnouncer) SetAutoAccept(autoaccept bool) {
-	p.autoaccept = autoaccept
-}
-
 /* Hub Integration - Connection Management Only */
 
 // Note: ShouldAutoTrust removed from PairingHubInterface
 // SHIP Pairing Service operates autonomously per specification section 4.2
-
-// OnConnectionEstablished handles SHIP connection establishment
-func (p *PairingAnnouncer) OnConnectionEstablished(ski string) {
-	// Cleanup pairing announcement per SHIP spec section 4.2
-	p.mux.Lock()
-	defer p.mux.Unlock()
-
-	if p.announcing && p.mdns != nil && p.currentInstanceID != "" {
-		_ = p.mdns.UnannouncePairingService(p.currentInstanceID)
-		p.announcing = false
-		p.currentTarget.Clear()
-		p.currentInstanceID = ""
-	}
-}
 
 // Helper function for hex conversion (shared with tests)
 func bytesToHex(bytes []byte) string {

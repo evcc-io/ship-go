@@ -152,7 +152,7 @@ func TestConnectFoundServiceBasics(t *testing.T) {
 
 		service, _ := api.NewServiceDetails("errorski", "", "")
 		// Invalid address should cause error
-		err := hub.connectFoundService(service, "invalid.host.doesnotexist", "4729", "/ship")
+		err := hub.connectFoundService(service, "", "invalid.host.doesnotexist", "4729", "/ship")
 		assert.Error(t, err)
 	})
 }
@@ -243,29 +243,13 @@ func TestInitateConnectionBasics(t *testing.T) {
 	})
 }
 
-// =============================================================================
-// SHIP CONNECTION CREATION TESTS
-// =============================================================================
-
-// TestCreateShipConnection tests the SHIP connection creation function
-func TestCreateShipConnection(t *testing.T) {
-	// Skip this test due to WebSocket connection complexity
-	// Following CLAUDE.md guidance about avoiding real connections in unit tests
-	// The createShipConnection function is straightforward and mainly calls other tested functions:
-	// - ws.NewWebsocketConnection() (tested in ws package)
-	// - ship.NewConnectionHandler() (tested in ship package)
-	// - h.registerConnection() (tested via other connection tests)
-	// Coverage improvement will come from integration tests rather than unit tests
-	t.Skip("Skipping createShipConnection test - requires complex WebSocket mocking that leads to race conditions")
-}
-
 // TestConnectFoundServiceEdgeCases tests additional edge cases for connectFoundService
 func TestConnectFoundServiceEdgeCases(t *testing.T) {
 	t.Run("empty_host", func(t *testing.T) {
 		hub := setupTestHubForTimer(t)
 
 		service, _ := api.NewServiceDetails("testski", "", "")
-		err := hub.connectFoundService(service, "", "4729", "/ship")
+		err := hub.connectFoundService(service, "", "", "4729", "/ship")
 		assert.Error(t, err, "Empty host should cause error")
 	})
 
@@ -273,7 +257,7 @@ func TestConnectFoundServiceEdgeCases(t *testing.T) {
 		hub := setupTestHubForTimer(t)
 
 		service, _ := api.NewServiceDetails("testski", "", "")
-		err := hub.connectFoundService(service, "localhost", "invalid-port", "/ship")
+		err := hub.connectFoundService(service, "", "localhost", "invalid-port", "/ship")
 		assert.Error(t, err, "Invalid port should cause error")
 	})
 
@@ -282,7 +266,7 @@ func TestConnectFoundServiceEdgeCases(t *testing.T) {
 
 		service, _ := api.NewServiceDetails("testski", "", "")
 		// Empty path should still work (defaults to "/")
-		err := hub.connectFoundService(service, "invalid.nonexistent.host", "4729", "")
+		err := hub.connectFoundService(service, "", "invalid.nonexistent.host", "4729", "")
 		assert.Error(t, err, "Should still get connection error due to invalid host")
 	})
 }
@@ -692,7 +676,7 @@ func TestConnectFoundServiceCertificateErrors(t *testing.T) {
 		service, _ := api.NewServiceDetails("testski", "", "")
 
 		// Try to connect to non-existent service
-		err := hub.connectFoundService(service, "localhost", "9999", "/")
+		err := hub.connectFoundService(service, "", "localhost", "9999", "/")
 		assert.Error(t, err)
 	})
 }
@@ -786,7 +770,7 @@ func TestConnectionLimit(t *testing.T) {
 
 		// Try to connect to a new service
 		service, _ := api.NewServiceDetails("ski3", "", "")
-		err := hub.connectFoundService(service, "localhost", "9999", "/")
+		err := hub.connectFoundService(service, "", "localhost", "9999", "/")
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "connection limit reached")
@@ -807,7 +791,7 @@ func TestConnectionLimit(t *testing.T) {
 
 		// Try to connect to a new service
 		service, _ := api.NewServiceDetails("ski3", "", "")
-		err := hub.connectFoundService(service, "localhost", "9999", "/")
+		err := hub.connectFoundService(service, "", "localhost", "9999", "/")
 
 		// Error will occur for other reasons (connection failed) but not due to limit
 		if err != nil {

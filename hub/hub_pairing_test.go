@@ -21,6 +21,7 @@ import (
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
 	"github.com/evcc-io/ship-go/mocks"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // CompositeMdnsMock combines both MdnsInterface and MdnsPairingInterface
@@ -1991,6 +1992,28 @@ func (suite *QRAnnouncementTestSuite) TestMultipleAnnouncements() {
 // An announcement stopped while its connection is up, for example by the
 // application, must take its lifetime timer with it. Otherwise the timer fires
 // later and ends a new announcement to the same device.
+func (suite *QRAnnouncementTestSuite) TestUnregisterRemoteService_StopsAnnouncement() {
+	target := api.PairingTarget{
+		SKI:         "testtargetski",
+		Fingerprint: "test-fingerprint",
+		ShipID:      "test-target-ship-id",
+		Secret:      []byte("target-secret123"), // 16-byte secret
+	}
+
+	suite.Require().NoError(suite.hub.Start())
+
+	suite.mockMdnsInterface.MdnsInterface.EXPECT().RequestMdnsEntries().Maybe()
+	identity := api.NewServiceIdentity(target.SKI, target.Fingerprint, target.ShipID)
+	suite.hub.RegisterRemoteService(identity)
+	suite.Require().NoError(suite.hub.StartAnnouncementTo(target))
+
+	suite.mockHubReader.EXPECT().ServicePairingDetailUpdate(mock.Anything, mock.Anything).Return().Maybe()
+	suite.hub.UnregisterRemoteService(identity)
+
+	// Pairing spec §4.2: untrusting the target stops announcing to it immediately
+	assert.False(suite.T(), suite.hub.IsAnnouncingTo(target.ShipID))
+}
+
 func (suite *QRAnnouncementTestSuite) TestStopAnnouncementTo_CancelsLifetimeTimer() {
 	target := api.PairingTarget{
 		SKI:         "testtargetski",
@@ -2849,6 +2872,30 @@ func (suite *EnablePairingListenerTestSuite) TestUnregisterRemoteService_Removes
 
 	assert.Nil(suite.T(), suite.sut.ServiceForIdentifier("looseski01", ""),
 		"Entry must be removed even when the identity spells identifiers differently")
+}
+
+func (suite *EnablePairingListenerTestSuite) TestUnregisterRemoteService_IdentityWithoutSKIClosesConnection() {
+	// Pairing spec §4.3 2.b / §10.4: removing trust must drop the live
+	// connection, also when the identity (e.g. an addCu device) has no SKI.
+	fingerprint := strings.Repeat("AB", 32)
+	service, err := api.NewServiceDetails("noskiconnski", fingerprint, "nosk-ship-id")
+	suite.Require().NoError(err)
+	service.SetTrusted(true)
+	suite.sut.remoteServices = append(suite.sut.remoteServices, service)
+
+	conn := mocks.NewShipConnectionInterface(suite.T())
+	// SHIP 13.4.8.1.1: trust removal is announced as "removedConnection"
+	conn.EXPECT().CloseConnection(true, 4500, string(model.ConnectionCloseReasonTypeRemovedconnection)).Return().Once()
+	suite.sut.connections["noskiconnski"] = conn
+	suite.sut.increaseConnectionAttemptCounter("noskiconnski")
+
+	suite.mockHubReader.EXPECT().ServicePairingDetailUpdate(mock.Anything, mock.Anything).Return().Once()
+
+	suite.sut.UnregisterRemoteService(api.NewServiceIdentity("", fingerprint, "nosk-ship-id"))
+	delete(suite.sut.connections, "noskiconnski") // the mock does not unregister itself
+
+	_, exists := suite.sut.getCurrentConnectionAttemptCounter("noskiconnski")
+	assert.False(suite.T(), exists, "attempt counter must be removed for the stored SKI")
 }
 
 func (suite *EnablePairingListenerTestSuite) Test_removeService_EmptyIdentifiersRemoveNothing() {

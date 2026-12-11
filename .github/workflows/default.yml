@@ -16,8 +16,8 @@ concurrency:
 
 # build, lint and test steps follow upstream enbility/ship-go
 jobs:
-  build:
-    name: Build
+  test:
+    name: Test
     runs-on: ubuntu-latest
 
     permissions:
@@ -35,18 +35,84 @@ jobs:
       - name: Build
         run: go build -v ./...
 
-      # non-blocking like upstream: the inherited code base still has findings
+      - name: Test
+        run: go test -race -v ./...
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: latest
-          args: --timeout=5m --issues-exit-code=0
+          args: --timeout=5m
 
-      - name: Test
-        run: go test -race -v ./...
+  deadlock:
+    name: Deadlock Detection Tests
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
 
       - name: Deadlock Detection Tests
         run: go test -race -tags=deadlock -timeout=90s -v ./ship ./hub
 
+  stress:
+    name: Short Timer and Stress Tests
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
+      - name: Test with short timers
+        run: go test -race -tags=test ./ship
+
       - name: Stress Tests
-        run: go test -race -tags=stress -timeout=180s ./ship ./hub
+        run: go test -race -tags=stress -timeout=180s ./tests
+
+  # "Build" is the required status check: it passes only if every job above passed
+  build:
+    name: Build
+    needs: [test, lint, deadlock, stress]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

@@ -14,10 +14,6 @@ func getHelloIncTimeout() time.Duration {
 	return tHelloInc
 }
 
-func getAbortDelay() time.Duration {
-	return tAbortDelay
-}
-
 func getCmiTimeout() time.Duration {
 	return cmiTimeout
 }

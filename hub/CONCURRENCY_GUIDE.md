@@ -10,11 +10,59 @@ The Hub is the central coordinator for SHIP connections, managing WebSocket serv
 
 To prevent deadlocks, the hub uses multiple mutexes with a strict ordering hierarchy. Locks **MUST** be acquired in the following order when multiple locks are needed:
 
-1. `muxReg` - Remote services registry lock
-2. `muxCon` - Active connections registry lock  
-3. `muxConAttempt` - Connection attempt counters lock
-4. `muxMdns` - mDNS entries lock
-5. `muxStarted` - Hub started state lock
+1. `muxStarted` - Hub started state lock (held for the whole of `Start()`)
+2. `muxAnnouncements` - Active pairing announcements lock
+3. `muxPairingListener` - Active pairing listener lock
+4. `muxPairing` - Pairing service/config lock
+5. `muxCon` - Active connections registry lock
+6. `muxTimers` - Connection delay timers lock
+7. `muxConAttempt` - Connection attempt counters lock
+8. `muxReg` - Remote services registry lock
+9. `muxMdns` - Known mDNS entries lock
+
+The dial-state `mux` and the tracker `mutex` fields are leaves: no other lock is acquired while they are held, and the trackers release their mutex before invoking timer callbacks.
+
+### All Mutexes
+
+| Field | Declared at | Guards |
+|-------|-------------|--------|
+| `Hub.muxStarted` | `hub.go:104` | `hasStarted`, `serverStarted`, `serverStartErr` |
+| `Hub.muxAnnouncements` | `hub.go:122` | `activeAnnouncements` |
+| `Hub.muxPairingListener` | `hub.go:114` | `activePairingListener`, `pairingCtx`/`pairingCancel` renewal in `Start()` |
+| `Hub.muxPairing` | `hub.go:110` | `pairingService`, `pairingConfig` |
+| `Hub.muxCon` | `hub.go:100` | `connections`, `connectionsInitiating`, `connectionsIncoming`, `parked`, `shutDown`, `maxConnections` |
+| `Hub.muxTimers` | `hub.go:94` | `connectionDelayTimers` |
+| `Hub.muxConAttempt` | `hub.go:101` | `connectionAttemptCounter`, `connectionAttemptRunning` |
+| `Hub.muxReg` | `hub.go:102` | `remoteServices`, `autoaccept`, `ServiceDetails` connection state compare-and-set |
+| `Hub.muxMdns` | `hub.go:103` | `knownMdnsEntries` |
+| `dialState.mux` | `hub_connections_dialstate.go:17` | `conn`, `superseded` of one outgoing dial |
+| `AddCuReplacementTracker.mutex` | `addcu_replacement_tracker.go:62` | tracked ShipID, disconnection time, timer |
+| `AnnouncementLifetimeTracker.mutex` | `announcement_lifetime_tracker.go:43` | `timers` |
+
+### Known Nesting Chains
+
+Hub-internal:
+
+- `muxStarted → muxCon`, `muxStarted → muxPairingListener` (`Start`, `hub.go:197`)
+- `muxStarted → muxPairing` (`Start` via `initializePairingServiceWithConfig`/`startPairingService`; `SetPairingService`, `hub_pairing.go:276`)
+- `muxStarted → muxReg`, `muxStarted → muxCon → muxReg`, `muxStarted → AddCuReplacementTracker.mutex` (`Start` via `startAddCuReplacementTimersForOfflineDevices` and `GetTrustedAddCuDevice`)
+- `muxCon → muxReg` (`connectionForService`, `hub_connections_registry.go:230`)
+- `muxCon → muxTimers → muxConAttempt` (`registerConnection` → `cancelConnectionDelayTimer`, `hub_connections_registry.go:151`)
+- `muxTimers → muxConAttempt` (`Shutdown`, `hub.go:388`; `cancelConnectionDelayTimer`, `hub_connections_timers.go:68`)
+- `muxAnnouncements → AnnouncementLifetimeTracker.mutex` (`StopAnnouncementTo`, `hub_pairing.go:518`)
+
+Into the pairing service, listener and mDNS (these locks live in `pairing/` and `mdns/`):
+
+- `muxPairingListener → Service.mux → PairingListener.mux` (`enablePairingListener` → `CreateListener` stops the previous listener, `hub_pairing.go:367`)
+- `muxPairingListener → PairingListener.mux → MdnsManager.mux` (`enablePairingListener` → `StartListening` → `SearchPairingServices`; `stopPairingListener`, `hub_pairing.go:401`)
+- `muxAnnouncements → Service.mux` (`StartAnnouncementTo` → `CreateAnnouncer`, `hub_pairing.go:461`)
+- `muxAnnouncements → PairingAnnouncer.mux → mDNS provider` (`StartAnnouncementTo` → `Announce`; `StopAnnouncementTo` and `Shutdown` → `StopAnnouncement`)
+
+Callbacks back into the hub:
+
+- The pairing listener holds `PairingListener.requestMux` while calling `OnPairingSuccess`/`OnPairingFailure`, which take `muxReg`, `muxCon → muxReg` and `AddCuReplacementTracker.mutex`. Never call into the listener's discovery path while holding a hub lock.
+- mDNS invokes `ReportMdnsEntries` and the pairing callback without holding its own locks.
+- Tracker timer callbacks run after the tracker mutex is released and may take `muxPairingListener` (`handleAddCuReplacementTimeout`) or `muxAnnouncements` (`StopAnnouncementTo`).
 
 ## Safe Programming Patterns
 
@@ -22,10 +70,10 @@ To prevent deadlocks, the hub uses multiple mutexes with a strict ordering hiera
 
 ```go
 // Acquire locks in correct order
-h.muxReg.RLock()
-defer h.muxReg.RUnlock()
 h.muxCon.RLock()
 defer h.muxCon.RUnlock()
+h.muxReg.RLock()
+defer h.muxReg.RUnlock()
 // ... do work
 
 // Single lock usage
@@ -47,13 +95,13 @@ func (h *Hub) checkAutoReannounce() {
 
 ```go
 // WRONG: Reverse order (can cause deadlock)
-h.muxCon.Lock()
-h.muxReg.Lock()    // DEADLOCK RISK!
+h.muxReg.Lock()
+h.muxCon.Lock()    // DEADLOCK RISK!
 
 // WRONG: Calling methods while holding locks
-h.muxCon.Lock()
-h.ServiceForSKI(ski) // This acquires muxReg!
-h.muxCon.Unlock()
+h.muxReg.Lock()
+h.connectionForService(service) // This acquires muxCon!
+h.muxReg.Unlock()
 
 // WRONG: Long-running operations under lock
 h.muxReg.Lock()
@@ -64,22 +112,22 @@ h.muxReg.Unlock()
 ## Mutex Responsibilities
 
 ### muxReg (Remote Services Registry) - `sync.RWMutex`
-- **Protects**: `remoteServices` map, `autoAccept` flag
+- **Protects**: `remoteServices` slice, `autoaccept` flag
 - **Usage**: Service discovery, pairing operations, trust management
 - **Pattern**: Read-heavy operations use `RLock()`, writes use `Lock()`
 
 ### muxCon (Active Connections) - `sync.RWMutex`
-- **Protects**: `connections` map
+- **Protects**: `connections`, `connectionsInitiating`, `connectionsIncoming`, `shutDown`, `maxConnections`
 - **Usage**: Connection registration, lookup, lifecycle management
 - **Pattern**: Frequent lookups use `RLock()`, registration uses `Lock()`
 
 ### muxConAttempt (Connection Attempts) - `sync.RWMutex`
-- **Protects**: `connectionAttempts` map, `connectionAttemptRunning` map
+- **Protects**: `connectionAttemptCounter` map, `connectionAttemptRunning` map
 - **Usage**: Rate limiting, reconnection logic, connection state tracking
 - **Pattern**: Status checks use `RLock()`, updates use `Lock()`
 
 ### muxMdns (mDNS Entries) - `sync.Mutex`
-- **Protects**: `announcedMdnsEntries` map
+- **Protects**: `knownMdnsEntries` slice
 - **Usage**: Service announcement, discovery state management
 - **Pattern**: Infrequent operations, standard mutex sufficient
 
