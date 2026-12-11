@@ -124,6 +124,7 @@ func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage() {
 
 	s.sut.handleShipMessage(false, msg)
 }
+
 // A peer close goes through CloseConnection: the handshake timer is stopped and the close reported once
 func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage_ClosesOnce() {
 	var closed int
