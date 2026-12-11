@@ -335,9 +335,9 @@ func TestWebSocketStress(t *testing.T) {
 			ws.InitDataProcessing(mockReader)
 		}
 
-		// Run for 10 seconds, sending periodic messages
-		stopTime := time.Now().Add(10 * time.Second)
-		ticker := time.NewTicker(100 * time.Millisecond)
+		// Run for 2 seconds, sending periodic messages
+		stopTime := time.Now().Add(2 * time.Second)
+		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 
 		messageCount := 0
@@ -349,7 +349,7 @@ func TestWebSocketStress(t *testing.T) {
 			messageCount++
 		}
 
-		t.Logf("Sent %d messages over 10 seconds", messageCount*numConnections)
+		t.Logf("Sent %d messages over 2 seconds", messageCount*numConnections)
 
 		// Close all connections
 		for _, ws := range connections {
