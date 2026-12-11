@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"net/http"
 	"runtime"
 	"sync"
 	"testing"
@@ -172,8 +173,41 @@ func TestWebSocketShutdownTiming(t *testing.T) {
 	ws.CloseDataConnection(websocket.CloseNormalClosure, "timing test")
 	shutdownDuration := time.Since(start)
 
-	// Verify shutdown completed quickly
-	assert.Less(t, shutdownDuration, 500*time.Millisecond, "shutdown took too long")
+	// Reaching pumpsExitTimeout means a pump did not exit on its own
+	assert.Less(t, shutdownDuration, pumpsExitTimeout, "shutdown took too long")
+}
+
+// TestReadPumpErrorDoesNotWaitForItself covers a peer closing the connection: the read pump
+// shuts the connection down itself and must not wait for pumpsWg, which still counts it.
+func TestReadPumpErrorDoesNotWaitForItself(t *testing.T) {
+	peerClose := make(chan struct{})
+	server, _, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		<-peerClose
+		_ = conn.Close()
+	}))
+	defer server.Close()
+	defer clientConn.Close()
+
+	reported := make(chan struct{})
+	mockReader := mocks.NewWebsocketDataReaderInterface(t)
+	mockReader.EXPECT().ReportConnectionError(mock.Anything).Run(func(error) { close(reported) }).Return().Once()
+
+	ws := NewWebsocketConnection(clientConn, "test-ski")
+	ws.InitDataProcessing(mockReader)
+
+	start := time.Now()
+	close(peerClose)
+
+	select {
+	case <-reported:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection error not reported")
+	}
+	assert.Less(t, time.Since(start), pumpsExitTimeout, "read pump waited for itself")
 }
 
 // TestWebSocketResourceCleanup verifies all resources are properly cleaned up
