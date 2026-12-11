@@ -3,6 +3,7 @@ package ship
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"gitlab.com/c0b/go-ordered-json"
@@ -18,7 +19,7 @@ func JsonFromEEBUSJson(data []byte) []byte {
 	dec.UseNumber()
 
 	var result bytes.Buffer
-	if _, err := eebusValueToJson(dec, &result); err != nil || dec.More() {
+	if _, err := eebusValueToJson(dec, &result, 0); err != nil || dec.More() {
 		// leave invalid json to the caller's unmarshal error
 		return data
 	}
@@ -26,9 +27,18 @@ func JsonFromEEBUSJson(data []byte) []byte {
 	return result.Bytes()
 }
 
+// maxEEBUSJsonDepth bounds the recursion on peer input, well below encoding/json's own limit
+const maxEEBUSJsonDepth = 1000
+
+var errEEBUSJsonTooDeep = errors.New("eebus json nested too deeply")
+
 // eebusValueToJson writes the next value from dec in standard json format and reports
 // whether it was an object. Walking tokens keeps string values untouched.
-func eebusValueToJson(dec *json.Decoder, out *bytes.Buffer) (bool, error) {
+func eebusValueToJson(dec *json.Decoder, out *bytes.Buffer, depth int) (bool, error) {
+	if depth > maxEEBUSJsonDepth {
+		return false, errEEBUSJsonTooDeep
+	}
+
 	tok, err := dec.Token()
 	if err != nil {
 		return false, err
@@ -48,7 +58,7 @@ func eebusValueToJson(dec *json.Decoder, out *bytes.Buffer) (bool, error) {
 			b, _ := json.Marshal(key)
 			out.Write(b)
 			out.WriteByte(':')
-			if _, err := eebusValueToJson(dec, out); err != nil {
+			if _, err := eebusValueToJson(dec, out, depth+1); err != nil {
 				return false, err
 			}
 		}
@@ -57,37 +67,46 @@ func eebusValueToJson(dec *json.Decoder, out *bytes.Buffer) (bool, error) {
 		return true, err
 
 	case json.Delim('['):
-		// an array of objects (or an empty array) is an EEBUS object: merge its members
-		var items [][]byte
+		start := out.Len()
+		out.WriteByte('[')
+		var ends []int // end offset of each item in out
 		allObjects := true
 		for dec.More() {
-			var item bytes.Buffer
-			isObject, err := eebusValueToJson(dec, &item)
+			if len(ends) > 0 {
+				out.WriteByte(',')
+			}
+			isObject, err := eebusValueToJson(dec, out, depth+1)
 			if err != nil {
 				return false, err
 			}
 			allObjects = allObjects && isObject
-			items = append(items, item.Bytes())
+			ends = append(ends, out.Len())
 		}
 		if _, err := dec.Token(); err != nil {
 			return false, err
 		}
 
 		if !allObjects {
-			out.WriteByte('[')
-			out.Write(bytes.Join(items, []byte(",")))
 			out.WriteByte(']')
 			return false, nil
 		}
 
-		var members [][]byte
-		for _, item := range items {
+		// an array of objects (or an empty array) is an EEBUS object: merge its members
+		items := bytes.Clone(out.Bytes()[start:])
+		out.Truncate(start)
+		out.WriteByte('{')
+		from, written := 1, false
+		for _, end := range ends {
+			item := items[from : end-start]
+			from = end - start + 1
 			if len(item) > 2 {
-				members = append(members, item[1:len(item)-1])
+				if written {
+					out.WriteByte(',')
+				}
+				out.Write(item[1 : len(item)-1])
+				written = true
 			}
 		}
-		out.WriteByte('{')
-		out.Write(bytes.Join(members, []byte(",")))
 		out.WriteByte('}')
 		return false, nil
 
