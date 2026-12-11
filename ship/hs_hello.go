@@ -223,8 +223,7 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 // handshakeHello_ReceivedWaiting applies SHIP 13.4.4.1.3 PENDING_LISTEN rules 2b and 3b: the
 // Send-Prolongation-Request-Timer runs T_hello_prolong_waiting_gap short of the received "waiting"
 func (c *ShipConnection) handshakeHello_ReceivedWaiting(waiting uint) {
-	// conversion is safe
-	duration := time.Duration(waiting) * time.Millisecond // #nosec G115
+	duration := receivedWaiting(waiting)
 	c.lastReceivedWaitingValue = duration
 
 	if duration < tHelloProlongThrInc || duration-tHelloProlongWaitingGap < tHelloProlongMin {
@@ -233,6 +232,13 @@ func (c *ShipConnection) handshakeHello_ReceivedWaiting(waiting uint) {
 	}
 
 	c.setProlongTimer(timeoutTimerTypeSendProlongationRequest, duration-tHelloProlongWaitingGap)
+}
+
+// receivedWaiting converts a peer's "waiting" value. SHIP sets no maximum, so it is capped at the
+// longest this node grants itself, which also keeps the conversion from overflowing.
+func receivedWaiting(waiting uint) time.Duration {
+	limit := getHelloInitTimeout() + helloProlongationRequestsAlwaysAccepted*getHelloIncTimeout()
+	return time.Duration(min(waiting, uint(limit.Milliseconds()))) * time.Millisecond // #nosec G115 -- capped at limit
 }
 
 // SME_HELLO_PENDING_TIMEOUT for the Send-Prolongation-Request-Timer and Prolongation-Request-Reply-Timer
