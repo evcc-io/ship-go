@@ -54,8 +54,8 @@ func (h *Hub) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bo
 			if len(service.SKI()) != 0 {
 				continue
 			}
-			// Fingerprint format validation
-			if !cert.IsFingerprintFormatValid(service.Fingerprint()) {
+			// Fingerprint format validation; a stored fingerprint may be lowercase
+			if !cert.IsFingerprintFormatValid(strings.ToUpper(service.Fingerprint())) {
 				continue
 			}
 			// Do not store the announced SKI: anyone can announce this SHIP ID. The dial
