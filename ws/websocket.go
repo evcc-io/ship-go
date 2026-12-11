@@ -42,6 +42,9 @@ type WebsocketConnection struct {
 
 	remoteSki string
 
+	// signalled by the pong handler, see IsAlive
+	pong chan struct{}
+
 	// Goroutine lifecycle management
 	pumpsWg sync.WaitGroup
 
@@ -57,6 +60,7 @@ func NewWebsocketConnection(conn *websocket.Conn, remoteSki string) *WebsocketCo
 		conn:                  conn,
 		remoteSki:             remoteSki,
 		connectionClosedError: nil,
+		pong:                  make(chan struct{}, 1),
 	}
 }
 
@@ -174,6 +178,41 @@ func (w *WebsocketConnection) handlePing() {
 	_ = w.writeMessage(websocket.PingMessage, nil)
 }
 
+// IsAlive sends a ping and reports whether the peer answers with a pong within timeout.
+// The pong is picked up by readShipPump, so the connection has to be running.
+func (w *WebsocketConnection) IsAlive(timeout time.Duration) bool {
+	// drop a pong that answered an earlier ping
+	select {
+	case <-w.pong:
+	default:
+	}
+
+	if w.isConnClosed() {
+		return false
+	}
+
+	// the write can block on a stalled socket for up to writeWait, the timeout bounds it too
+	deadline := time.After(timeout)
+	sent := make(chan bool, 1)
+	go func() { sent <- w.writeMessage(websocket.PingMessage, nil) }()
+
+	select {
+	case ok := <-sent:
+		if !ok {
+			return false
+		}
+	case <-deadline:
+		return false
+	}
+
+	select {
+	case <-w.pong:
+		return true
+	case <-deadline:
+		return false
+	}
+}
+
 func (w *WebsocketConnection) closeWithError(err error, reason string) {
 	logging.Log().Debug(w.remoteSki, reason, err)
 	w.setConnClosedError(err)
@@ -203,7 +242,14 @@ func (w *WebsocketConnection) readShipPump() {
 		}
 	}()
 	_ = w.conn.SetReadDeadline(time.Now().Add(pongWait))
-	w.conn.SetPongHandler(func(string) error { _ = w.conn.SetReadDeadline(time.Now().Add(pongWait)); return nil })
+	w.conn.SetPongHandler(func(string) error {
+		_ = w.conn.SetReadDeadline(time.Now().Add(pongWait))
+		select {
+		case w.pong <- struct{}{}:
+		default:
+		}
+		return nil
+	})
 
 	for {
 		if w.isConnClosed() {

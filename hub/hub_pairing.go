@@ -216,6 +216,8 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 
 	h.cancelConnectionDelayTimer(ski)
 	h.removeConnectionAttemptCounter(ski)
+	// before the registered connection closes, or HandleConnectionClosed would adopt it
+	h.dropParked(ski)
 
 	if existingC == nil {
 		// Convert ServiceIdentity to ServiceDetails for service-based lookup

@@ -244,9 +244,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// SHIP 12.2.2: if this is a second connection to the same SKI, the node with the
 	// bigger SKI keeps the most recent one and closes the others - which is what
-	// registerConnection does when it displaces the older connection.
+	// registerConnection does when it displaces the older connection. The smaller SKI
+	// holds the new one back and lets the peer decide.
 	if h.doubleConnectionAction(service.SKI()) == dcPark {
-		logging.Log().Debug("double connection on the smaller-SKI side, keeping the most recent one for now", service.SKI())
+		h.parkConnection(conn, service, ship.ShipRoleServer)
+		return
 	}
 
 	h.startShipConnection(conn, service, ship.ShipRoleServer)
