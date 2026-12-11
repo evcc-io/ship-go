@@ -10,7 +10,7 @@ import (
 func TestTimerValues(t *testing.T) {
 	// Get current timer values
 	helloTimeout := getHelloInitTimeout()
-	abortDelay := getAbortDelay()
+	abortDelay := tAbortDelay
 	cmiTimeout := getCmiTimeout()
 	accessMethodsWait := getAccessMethodsTimeout()
 

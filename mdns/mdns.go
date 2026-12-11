@@ -1577,21 +1577,3 @@ func (m *MdnsManager) convertPairingTXTToArray(txtRecord *api.ShipPairingTXT) []
 
 	return txtArray
 }
-
-// SimulatePairingDiscovery simulates the discovery of a pairing service for testing.
-// Routes the TXT record through the same wire-encode → parseTxt pipeline that
-// production providers use, so the simulator delivers identically normalized
-// input to processShipPairingMdnsEntry.
-func (m *MdnsManager) SimulatePairingDiscovery(txtRecord *api.ShipPairingTXT) {
-	if txtRecord == nil {
-		return
-	}
-
-	elements, ok := parseTxt(m.convertPairingTXTToArray(txtRecord))
-	if !ok {
-		return
-	}
-
-	// Process the simulated discovery
-	m.processShipPairingMdnsEntry(elements, "servicename", false)
-}

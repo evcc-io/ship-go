@@ -80,22 +80,6 @@ func NewRingBufferHistoryProvider(maxSize int, persistence api.RingBufferPersist
 	return provider, nil
 }
 
-// NewRingBufferHistoryProviderLegacy creates a bounded ring buffer with SHIP spec defaults
-// without persistence (for backward compatibility during migration)
-// DEPRECATED: Use NewRingBufferHistoryProvider with RingBufferPersistence instead
-func NewRingBufferHistoryProviderLegacy(maxSize int) *RingBufferHistoryProvider {
-	if maxSize < 10 {
-		maxSize = 10 // SHIP spec minimum
-	}
-
-	return &RingBufferHistoryProvider{
-		persistence: nil, // No persistence
-		entries:     make([]api.DigestEntry, maxSize),
-		maxSize:     maxSize,
-		next:        0,
-	}
-}
-
 // loadFromPersistence loads the ring buffer state from persistent storage
 func (r *RingBufferHistoryProvider) loadFromPersistence() error {
 	if r.persistence == nil {
@@ -189,27 +173,4 @@ func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) {
 		// For now, continue operation - replay protection still works in memory
 		_ = err
 	}
-}
-
-// GetCurrentEntry returns the most recently trusted device per SHIP spec section 11.4
-func (r *RingBufferHistoryProvider) GetCurrentEntry() (*api.DigestEntry, error) {
-	r.mux.RLock()
-	defer r.mux.RUnlock()
-
-	if r.next == 0 && r.entries[0].Algorithm == "" {
-		return nil, api.ErrHistoryProviderNotSet // No entries yet
-	}
-
-	// Calculate current index per SHIP spec: current = next - 1
-	current := r.next - 1
-	if current < 0 {
-		current = r.maxSize - 1
-	}
-
-	entry := r.entries[current]
-	if entry.Algorithm == "" {
-		return nil, api.ErrHistoryProviderNotSet // Entry not set
-	}
-
-	return &entry, nil
 }
