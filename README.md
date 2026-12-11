@@ -16,13 +16,12 @@
 - mDNS: an avahi reconnect no longer undoes `Shutdown`
 - Dial failures with `EINVAL` are logged at debug level
 
+## Overview
+
 This library provides an implementation of SHIP 1.0.1 in [go](https://golang.org), which is part of the [EEBUS](https://eebus.org) specification.
 
 Basic understanding of the EEBUS concepts SHIP and SPINE to use this library is required. Please check the corresponding specifications on the [EEBUS downloads website](https://www.eebus.org/media-downloads/).
 
-This repository was started as part of the [eebus-go](https://github.com/evcc-io/eebus-go) before it was moved into its own repository and this separate go package.
-
-## Overview
 
 Includes:
 
