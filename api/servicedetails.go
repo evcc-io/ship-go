@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/evcc-io/ship-go/util"
@@ -99,7 +100,7 @@ func NewServiceDetails(ski, fingerprint, shipid string) (*ServiceDetails, error)
 
 	service := &ServiceDetails{
 		ski:                   util.NormalizeSKI(ski), // standardize the provided SKI strings
-		fingerprint:           fingerprint,
+		fingerprint:           strings.ToUpper(fingerprint), // SHIP fingerprints are uppercase hex
 		shipID:                shipid,
 		connectionStateDetail: connState,
 		pairingType:           PairingTypeDefault, // default to traditional pairing
@@ -125,7 +126,7 @@ func (s *ServiceDetails) SetFingerprint(fingerprint string) {
 	s.mux.Lock()
 	defer s.mux.Unlock()
 
-	s.fingerprint = fingerprint
+	s.fingerprint = strings.ToUpper(fingerprint)
 }
 
 // SKI returns the expected service's SKI (Subject Key Identifier).
