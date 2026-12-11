@@ -265,6 +265,39 @@ func (z *ZeroconfProvider) UnannounceService(instanceID string) error {
 	return nil
 }
 
+// browse runs Browse until ctx is cancelled. Afterwards its channels are
+// drained until Browse returns, so a pending send cannot block it.
+func (z *ZeroconfProvider) browse(ctx context.Context, service string, ifaces []net.Interface) (chan *zeroconf.ServiceEntry, chan *zeroconf.ServiceEntry) {
+	entries, removed := make(chan *zeroconf.ServiceEntry, 2), make(chan *zeroconf.ServiceEntry, 2)
+	done := make(chan struct{})
+
+	go func() {
+		_ = z.serverFactory.Browse(ctx, service, shipZeroConfDomain, entries, removed, zeroconf.SelectIfaces(ifaces))
+		close(done)
+	}()
+
+	go func() {
+		<-ctx.Done()
+		// zeroconf closes both channels when cancelled
+		for e, r := entries, removed; ; {
+			select {
+			case _, ok := <-e:
+				if !ok {
+					e = nil
+				}
+			case _, ok := <-r:
+				if !ok {
+					r = nil
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	return entries, removed
+}
+
 func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.MdnsResolveCB) {
 	// Capture the done channel and context that belong to THIS goroutine's lifecycle.
 	// Doing this at entry (not inside the defer) ensures that even if a concurrent
@@ -279,11 +312,6 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 		close(myDone)
 	}()
 
-	// Buffered channels prevent the Browse goroutine from deadlocking on shutdown.
-	// When ctx is cancelled, chanListener exits and stops reading. Without a buffer,
-	// Browse's mainloop blocks forever on a channel send and leaks. With a buffer,
-	// the pending send completes into the buffer, mainloop loops back to its select,
-	// picks ctx.Done(), and cleans up normally.
 	var zcEntries, zcRemoved, zcPairingEntries, zcPairingRemoved chan *zeroconf.ServiceEntry
 
 	// zeroconf browses a fixed interface list, so browsing is restarted on every interface update
@@ -292,15 +320,6 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 
 	browse := func() {
 		browseCancel()
-		// Browse closes its channels when cancelled; drain them so a pending send cannot block it
-		for _, ch := range []chan *zeroconf.ServiceEntry{zcEntries, zcRemoved, zcPairingEntries, zcPairingRemoved} {
-			if ch != nil {
-				go func() {
-					for range ch {
-					}
-				}()
-			}
-		}
 		zcEntries, zcRemoved, zcPairingEntries, zcPairingRemoved = nil, nil, nil, nil
 
 		var browseCtx context.Context
@@ -312,20 +331,9 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 			return
 		}
 
-		// Browse for _ship._tcp services
-		entries, removed := make(chan *zeroconf.ServiceEntry, 2), make(chan *zeroconf.ServiceEntry, 2)
-		zcEntries, zcRemoved = entries, removed
-		go func() {
-			_ = z.serverFactory.Browse(browseCtx, shipZeroConfServiceType, shipZeroConfDomain, entries, removed, zeroconf.SelectIfaces(ifaces))
-		}()
-
-		// Also browse for _shippairing._tcp services
+		zcEntries, zcRemoved = z.browse(browseCtx, shipZeroConfServiceType, ifaces)
 		if pairingMode == api.PairingModeListener || pairingMode == api.PairingModeBoth {
-			entries, removed := make(chan *zeroconf.ServiceEntry, 2), make(chan *zeroconf.ServiceEntry, 2)
-			zcPairingEntries, zcPairingRemoved = entries, removed
-			go func() {
-				_ = z.serverFactory.Browse(browseCtx, shipPairingZeroConfServiceType, shipZeroConfDomain, entries, removed, zeroconf.SelectIfaces(ifaces))
-			}()
+			zcPairingEntries, zcPairingRemoved = z.browse(browseCtx, shipPairingZeroConfServiceType, ifaces)
 		}
 	}
 	browse()
