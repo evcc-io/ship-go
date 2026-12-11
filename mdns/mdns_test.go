@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/mocks"
@@ -852,6 +854,32 @@ func (s *MdnsSuite) Test_AnnounceMdnsEntry_ValidationErrors() {
 	err = s.sut.AnnounceMdnsEntry()
 	assert.NotNil(s.T(), err)
 	assert.Contains(s.T(), err.Error(), "invalid port")
+
+	// SHIP 7.1 and 7.3.2 length limits
+	long := strings.Repeat("a", 64)
+	for _, tc := range []struct{ ski, id, name, msg string }{
+		{"testski", "shipid", long, "service name exceeds 63 bytes"},
+		{"testski", long, "serviceName", "identifier exceeds 63 bytes"},
+		{strings.Repeat("a", 400), "shipid", "serviceName", "TXT record exceeds 400 bytes"},
+	} {
+		s.sut = NewMDNS(tc.ski, "brand", "model", "EnergyManagementSystem",
+			"12345",
+			[]api.DeviceCategoryType{api.DeviceCategoryTypeEnergyManagementSystem},
+			tc.id, tc.name,
+			4729, nil, MdnsProviderSelectionAll)
+		s.sut.SetMdnsProvider(validProvider)
+
+		err = s.sut.AnnounceMdnsEntry()
+		assert.ErrorContains(s.T(), err, tc.msg)
+	}
+}
+
+func TestShortenString(t *testing.T) {
+	assert.Equal(t, "abc", shortenString("abc", 32))
+	// "ä" is 2 bytes; a cut at byte 32 would split the last one
+	s := shortenString("a"+strings.Repeat("ä", 20), 32)
+	assert.True(t, utf8.ValidString(s))
+	assert.Equal(t, "a"+strings.Repeat("ä", 15), s)
 }
 
 func (s *MdnsSuite) Test_AnnounceMdnsEntry_NoProvider() {
@@ -1929,6 +1957,17 @@ func validPairingTXTRecord() *api.ShipPairingTXT {
 	}
 }
 
+func (s *MdnsSuite) Test_AnnouncePairingService_UnusedPort() {
+	provider := mocks.NewMdnsProviderInterface(s.T())
+	provider.EXPECT().Shutdown().Return().Maybe()
+	// the shippairing SRV record must not point at the SHIP port
+	provider.EXPECT().AnnounceService(shipPairingZeroConfServiceType, mock.Anything, shipPairingZeroConfPort, mock.Anything).Return("1", nil).Once()
+	s.sut.SetMdnsProvider(provider)
+
+	_, err := s.sut.AnnouncePairingService(validPairingTXTRecord())
+	assert.Nil(s.T(), err)
+}
+
 // Test_reannounceWithNewInterfaces_PairingReannouncement verifies that when interfaces
 // change, reannounceWithNewInterfaces re-announces OUR announced pairing services
 // (from pairingInstances) and does NOT touch discovered remote services (pairingEntries).
@@ -1944,7 +1983,7 @@ func (s *MdnsSuite) Test_reannounceWithNewInterfaces_PairingReannouncement() {
 
 	// Pairing service re-announcement — one call expected for our one announced instance
 	provider.EXPECT().
-		AnnounceService(shipPairingZeroConfServiceType, mock.Anything, mock.Anything, mock.Anything).
+		AnnounceService(shipPairingZeroConfServiceType, mock.Anything, shipPairingZeroConfPort, mock.Anything).
 		Return("new-pairing-id", nil).Once()
 
 	// Old pairing instance must be torn down after the new one is live (create-then-swap)
@@ -2171,12 +2210,12 @@ func (s *MdnsSuite) Test_AutoAcceptMdnsProviderReannounceFails() {
 	s.sut.isAnnounced = true
 	s.sut.instanceID = "old-id"
 
-	// New announcement fails: isAnnounced must reflect that we no longer
-	// have a known-good announcement so callers can retry.
+	// New announcement fails: the old announcement is still live and must stay withdrawable
 	mdnsProvider.EXPECT().AnnounceService(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("", fmt.Errorf("myError")).Once()
 	s.sut.SetAutoAccept(true)
 	assert.True(s.T(), s.sut.autoaccept.Load())
-	assert.False(s.T(), s.sut.isAnnounced)
+	assert.True(s.T(), s.sut.isServiceAnnounced())
 
+	mdnsProvider.EXPECT().UnannounceService("old-id").Return(nil).Once()
 	mdnsProvider.EXPECT().Shutdown()
 }

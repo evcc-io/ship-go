@@ -245,6 +245,13 @@ func (h *Hub) Start() error {
 	if pairingMode != api.PairingModeOff {
 		// Initialize service if not already done (in case of programmatic setup)
 		if err := h.initializePairingServiceWithConfig(h.pairingConfig); err != nil {
+			// Release port and mDNS so Start can be retried
+			h.mdns.Shutdown()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if shutdownErr := h.httpServer.Shutdown(ctx); shutdownErr != nil {
+				logging.Log().Error("failed to shutdown HTTP server after pairing error:", shutdownErr)
+			}
 			return fmt.Errorf("failed to initialize pairing: %w", err)
 		}
 
@@ -643,6 +650,28 @@ func (h *Hub) removeServiceEntry(target *api.ServiceDetails) {
 
 	h.muxReg.Lock()
 	defer h.muxReg.Unlock()
+
+	for i, service := range h.remoteServices {
+		if service == target {
+			h.remoteServices = append(h.remoteServices[:i], h.remoteServices[i+1:]...)
+			return
+		}
+	}
+}
+
+// removeUntrustedServiceEntry removes target unless it is trusted or holds pairing UI state.
+// Checked under muxReg so a concurrent RegisterRemoteService keeps the entry.
+func (h *Hub) removeUntrustedServiceEntry(target *api.ServiceDetails) {
+	h.muxReg.Lock()
+	defer h.muxReg.Unlock()
+
+	if target.Trusted() {
+		return
+	}
+	switch target.ConnectionStateDetail().State() {
+	case api.ConnectionStateQueued, api.ConnectionStateReceivedPairingRequest:
+		return
+	}
 
 	for i, service := range h.remoteServices {
 		if service == target {

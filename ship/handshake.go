@@ -26,16 +26,11 @@ func (c *ShipConnection) handleShipMessage(timeout bool, message []byte) {
 
 				_ = c.sendShipModel(model.MsgTypeEnd, closeMessage)
 
-				// wait a bit to let it send
-				<-time.After(500 * time.Millisecond)
-
-				//
-				c.dataWriter.CloseDataConnection(4001, "close")
-				c.infoProvider.HandleConnectionClosed(c, c.getState() == model.SmeStateComplete)
+				// stops the handshake timer and reports the close once; the queued confirm is flushed first
+				c.CloseConnection(false, 4001, "close")
 			case model.ConnectionClosePhaseTypeConfirm:
 				// we got a confirmation so close this connection
-				c.dataWriter.CloseDataConnection(4001, "close")
-				c.infoProvider.HandleConnectionClosed(c, c.getState() == model.SmeStateComplete)
+				c.CloseConnection(false, 4001, "close")
 			}
 
 			return
@@ -211,6 +206,12 @@ func (c *ShipConnection) handleState(timeout bool, message []byte) {
 		c.handshakePin_Init()
 
 	case model.SmePinStateCheckListen:
+		if timeout {
+			c.endHandshakeWithError(fmt.Errorf("%w: no PIN state from remote SKI %s within %v",
+				api.ErrConnectionTimeout, c.remoteSKI, pinAskInitTimeout))
+			return
+		}
+		c.stopTimerSafe()
 		c.handshakePin_smePinStateCheckListen(message)
 
 	case model.SmePinStateCheckOk:
@@ -262,7 +263,8 @@ func (c *ShipConnection) endHandshakeWithError(err error) {
 
 	logging.Log().Debug(c.RemoteSKI(), "SHIP handshake error:", err)
 
-	c.CloseConnection(true, 0, err.Error())
+	// fixed reason: the error can hold peer data and websocket close reasons are limited to 123 bytes
+	c.CloseConnection(true, 0, "handshake error")
 
 	state := model.ShipState{
 		State: model.SmeStateError,
@@ -353,6 +355,8 @@ func (c *ShipConnection) stopHandshakeTimer() <-chan struct{} {
 
 // stopHandshakeTimerLocked is stopHandshakeTimer for callers already holding handshakeTimerMux
 func (c *ShipConnection) stopHandshakeTimerLocked() <-chan struct{} {
+	c.stopProlongTimerLocked()
+
 	if c.handshakeTimer == nil {
 		// No timer running, return closed channel
 		ch := make(chan struct{})
@@ -381,18 +385,51 @@ func (c *ShipConnection) stopHandshakeTimerLocked() <-chan struct{} {
 	return done
 }
 
+// setProlongTimer starts a prolongation timer of state PENDING, replacing the running one
+func (c *ShipConnection) setProlongTimer(timerType timeoutTimerType, duration time.Duration) {
+	c.handshakeTimerMux.Lock()
+	defer c.handshakeTimerMux.Unlock()
+
+	c.stopProlongTimerLocked()
+
+	var timer *time.Timer
+	timer = time.AfterFunc(duration, func() {
+		c.handshakeTimerMux.Lock()
+		if c.prolongTimer != timer {
+			c.handshakeTimerMux.Unlock()
+			return
+		}
+		c.prolongTimer = nil
+		c.handshakeTimerMux.Unlock()
+
+		if c.getState() == model.SmeHelloStatePendingListen {
+			c.handshakeHello_PendingTimeout(timerType)
+		}
+	})
+	c.prolongTimer = timer
+	c.prolongTimerType = timerType
+	c.prolongTimerDeadline = time.Now().Add(duration)
+}
+
+func (c *ShipConnection) stopProlongTimer() {
+	c.handshakeTimerMux.Lock()
+	defer c.handshakeTimerMux.Unlock()
+
+	c.stopProlongTimerLocked()
+}
+
+func (c *ShipConnection) stopProlongTimerLocked() {
+	if c.prolongTimer != nil {
+		c.prolongTimer.Stop()
+		c.prolongTimer = nil
+	}
+}
+
 func (c *ShipConnection) getHandshakeTimerRunning() bool {
 	c.handshakeTimerMux.Lock()
 	defer c.handshakeTimerMux.Unlock()
 
 	return c.handshakeTimerRunning
-}
-
-func (c *ShipConnection) setHandshakeTimerType(timerType timeoutTimerType) {
-	c.handshakeTimerMux.Lock()
-	defer c.handshakeTimerMux.Unlock()
-
-	c.handshakeTimerType = timerType
 }
 
 func (c *ShipConnection) getHandshakeTimerType() timeoutTimerType {
@@ -402,11 +439,15 @@ func (c *ShipConnection) getHandshakeTimerType() timeoutTimerType {
 	return c.handshakeTimerType
 }
 
-// handshakeTimerRemaining returns the time left on the running handshake timer, if it is of the
-// given type
+// handshakeTimerRemaining returns the time left on the running handshake or prolongation timer,
+// if it is of the given type
 func (c *ShipConnection) handshakeTimerRemaining(timerType timeoutTimerType) (time.Duration, bool) {
 	c.handshakeTimerMux.Lock()
 	defer c.handshakeTimerMux.Unlock()
+
+	if c.prolongTimer != nil && c.prolongTimerType == timerType {
+		return max(time.Until(c.prolongTimerDeadline), 0), true
+	}
 
 	if c.handshakeTimer == nil || c.handshakeTimerType != timerType {
 		return 0, false
@@ -445,12 +486,10 @@ func (c *ShipConnection) extendHandshakeTimer(timerType timeoutTimerType, extra 
 // from conflicting with each other.
 func (c *ShipConnection) stopTimerSafe() bool {
 	c.handshakeTimerMux.Lock()
-	wasRunning := c.handshakeTimerRunning
-	c.handshakeTimerMux.Unlock()
+	defer c.handshakeTimerMux.Unlock()
 
-	if wasRunning {
-		c.stopHandshakeTimer()
-	}
+	wasRunning := c.handshakeTimerRunning
+	c.stopHandshakeTimerLocked()
 
 	return wasRunning
 }

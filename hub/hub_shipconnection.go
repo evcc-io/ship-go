@@ -46,6 +46,10 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 	// Do not automatically reconnect if handshake failed and not already paired
 	remoteService := h.ServiceForIdentifier(connection.RemoteSKI(), "")
 	if remoteService == nil || (!handshakeCompleted && !remoteService.Trusted()) {
+		// drop the untrusted entry this connection created, so they do not pile up
+		if remoteService != nil && !h.isSkiConnected(remoteSki) {
+			h.removeUntrustedServiceEntry(remoteService)
+		}
 		// Convert SKI to ServiceIdentity for callback
 		disconnectedIdentity := api.SKIToServiceIdentity(connection.RemoteSKI())
 		h.hubReader.RemoteServiceDisconnected(disconnectedIdentity)
@@ -55,18 +59,14 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 	disconnectedIdentity := remoteService.ToServiceIdentity()
 	h.hubReader.RemoteServiceDisconnected(disconnectedIdentity)
 
-	// Cancel any announcement lifetime timer for this device for devZ
-	h.muxPairing.RLock()
-	pairingService, pairingConfig := h.pairingService, h.pairingConfig
-	h.muxPairing.RUnlock()
-	if pairingService != nil && pairingConfig != nil && (pairingConfig.Mode == api.PairingModeAnnouncer || pairingConfig.Mode == api.PairingModeBoth) {
-		if remoteService.ShipID() != "" {
-			h.announcementLifetimeTracker.CancelLifetimeTimer(remoteService.ShipID())
-		}
+	// Pairing spec §4.2 *1: the announcement lifetime needs an uninterrupted
+	// connection, whatever the pairing mode (announcing has no mode check).
+	if remoteService.ShipID() != "" {
+		h.announcementLifetimeTracker.CancelLifetimeTimer(remoteService.ShipID())
 	}
 
-	// Start replacement tracker for AddCu devices
-	if remoteService.PairingType() == api.PairingTypeAddCu && remoteService.ShipID() != "" {
+	// Pairing spec 4.3 1.a.i counts from the last SHIP Message Exchange, so failed attempts must not restart the window
+	if handshakeCompleted && remoteService.PairingType() == api.PairingTypeAddCu && remoteService.ShipID() != "" {
 		shipID := remoteService.ShipID()
 		logging.Log().Trace("starting AddCu replacement timer", "shipID", shipID, "ski", remoteService.SKI(), "timeout", "15 minutes")
 		h.addCuReplacementTracker.StartTimer(shipID, h.handleAddCuReplacementTimeout)
