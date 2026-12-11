@@ -119,8 +119,14 @@ func (h *Hub) setAutoAcceptLocked(autoaccept bool) {
 		h.autoAcceptTimer = timer
 	}
 
-	h.autoaccept.Store(autoaccept)
+	// fail closed: clear before updating mdns, set only after mdns is updated
+	if !autoaccept {
+		h.autoaccept.Store(false)
+	}
 	h.mdns.SetAutoAccept(autoaccept)
+	if autoaccept {
+		h.autoaccept.Store(true)
+	}
 }
 
 func (h *Hub) closeAutoAcceptWindow() {
