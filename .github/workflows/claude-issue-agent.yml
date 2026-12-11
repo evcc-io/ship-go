@@ -1,0 +1,28 @@
+name: Claude Issue Agent
+
+permissions: {}
+
+on:
+  issues:
+    # reopened: a reporter reopening an issue they closed themselves re-runs triage
+    types: [opened, reopened]
+
+jobs:
+  agent:
+    name: Issue triage
+    # a reopen only re-triages when the reporter did it; a maintainer reopening
+    # has taken over
+    if: |
+      github.event.action == 'opened' ||
+      (github.event.action == 'reopened' && github.event.sender.login == github.event.issue.user.login)
+    permissions:
+      contents: write # push the fix branch (open-pr job only, the agent job reduces to read)
+      issues: write # add labels + comment analysis + close duplicates
+      pull-requests: write # open the draft PR
+      actions: read
+    uses: ./.github/workflows/claude-issue-agent-run.yml
+    with:
+      issue_number: ${{ github.event.issue.number }}
+      mode: triage
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
