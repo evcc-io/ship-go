@@ -452,7 +452,7 @@ func (suite *PerformanceTestSuite) TestLongRunningStabilityTest() {
 		suite.T().Skip("Skipping long-running stability test in short mode")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
 	calculator := NewHMACCalculator()

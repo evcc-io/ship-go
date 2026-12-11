@@ -97,7 +97,12 @@ func (z *ZeroconfSuite) Test_RestartAfterShutdown() {
 	z.sut.Start(api.PairingModeBoth, false, cb)
 	_, err := z.sut.AnnounceService(shipZeroConfServiceType, "restart-test-1", 4290, []string{"test=1"})
 	assert.Nil(z.T(), err)
-	time.Sleep(2 * time.Second)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(addedEntries, "restart-test-1")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 	z.sut.Shutdown()
 
 	// Reset entries
@@ -109,12 +114,12 @@ func (z *ZeroconfSuite) Test_RestartAfterShutdown() {
 	z.sut.Start(api.PairingModeBoth, false, cb)
 	_, err = z.sut.AnnounceService(shipZeroConfServiceType, "restart-test-2", 4291, []string{"test=2"})
 	assert.Nil(z.T(), err)
-	time.Sleep(2 * time.Second)
-
-	z.mux.Lock()
-	_, found := searchElement(addedEntries, "restart-test-2")
-	z.mux.Unlock()
-	assert.True(z.T(), found, "should discover service announced after restart")
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(addedEntries, "restart-test-2")
+		return found
+	}, 5*time.Second, 50*time.Millisecond, "should discover service announced after restart")
 }
 
 // Test_GoroutineLeakOnShutdown verifies that goroutines are properly cleaned up
@@ -135,16 +140,15 @@ func (z *ZeroconfSuite) Test_GoroutineLeakOnShutdown() {
 
 		// Announce to ensure Browse goroutines are fully active
 		_, _ = provider.AnnounceService(shipZeroConfServiceType, fmt.Sprintf("leak-test-%d", i), 4292+i, []string{"test=leak"})
-		time.Sleep(1 * time.Second)
+		time.Sleep(200 * time.Millisecond)
 
 		provider.Shutdown()
-		time.Sleep(500 * time.Millisecond)
 
 		goroutinesPerCycle = append(goroutinesPerCycle, runtime.NumGoroutine())
 	}
 
 	// Allow goroutines time to exit
-	time.Sleep(3 * time.Second)
+	assert.Eventually(z.T(), func() bool { return runtime.NumGoroutine()-baseline <= 2 }, 5*time.Second, 50*time.Millisecond)
 
 	final := runtime.NumGoroutine()
 	growth := final - baseline
@@ -195,41 +199,41 @@ func (z *ZeroconfSuite) Test_ZeroConf() {
 	assert.Nil(z.T(), err)
 	assert.NotEmpty(z.T(), instanceID)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found := searchElement(addedEntries, "dummytest")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(addedEntries, "dummytest")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	z.sut.UnannounceService(instanceID)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found = searchElement(removedEntries, "dummytest")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(removedEntries, "dummytest")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	instanceID2, err := z.sut.AnnounceService(shipZeroConfServiceType, "test", 4289, []string{"test=test"})
 	assert.Nil(z.T(), err)
 	assert.NotEmpty(z.T(), instanceID2)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found = searchElement(addedEntries, "test")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(addedEntries, "test")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	z.sut.UnannounceService(instanceID2)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found = searchElement(removedEntries, "test")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(removedEntries, "test")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	_, err = z.sut.AnnounceService(shipZeroConfServiceType, "", 4289, []string{"test=test"})
 	assert.NotNil(z.T(), err)
@@ -269,41 +273,41 @@ func (z *ZeroconfSuite) Test_ZeroConf_Pairing() {
 	assert.Nil(z.T(), err)
 	assert.NotEmpty(z.T(), pairingInstanceID)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found := searchElement(addedEntries, "dummytest")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(addedEntries, "dummytest")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	z.sut.UnannounceService(pairingInstanceID)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found = searchElement(removedEntries, "dummytest")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(removedEntries, "dummytest")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	pairingInstanceID2, err := z.sut.AnnounceService(shipPairingZeroConfServiceType, "test", 4289, []string{"txtvers=1", "test=test"})
 	assert.Nil(z.T(), err)
 	assert.NotEmpty(z.T(), pairingInstanceID2)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found = searchElement(addedEntries, "test")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(addedEntries, "test")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	z.sut.UnannounceService(pairingInstanceID2)
 
-	time.Sleep(time.Second * 2)
-
-	z.mux.Lock()
-	_, found = searchElement(removedEntries, "test")
-	z.mux.Unlock()
-	assert.Equal(z.T(), true, found)
+	z.Eventually(func() bool {
+		z.mux.Lock()
+		defer z.mux.Unlock()
+		_, found := searchElement(removedEntries, "test")
+		return found
+	}, 5*time.Second, 50*time.Millisecond)
 
 	_, err = z.sut.AnnounceService(shipPairingZeroConfServiceType, "", 4289, []string{"txtvers=1", "test=test"})
 	assert.NotNil(z.T(), err)

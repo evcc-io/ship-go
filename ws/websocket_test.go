@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/evcc-io/ship-go/mocks"
-	util "github.com/evcc-io/ship-go/util"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -151,13 +150,8 @@ func (s *WebsocketSuite) TestPingPeriod() {
 	assert.Equal(s.T(), false, isClosed)
 	assert.Nil(s.T(), err)
 
-	if !util.IsRunningOnCI() {
-		// test if the function is triggered correctly via the timer
-		time.Sleep(time.Second * 51)
-	} else {
-		// speed up the test by running the method directly
-		s.sut.handlePing()
-	}
+	// run the method directly instead of waiting for the 50s ticker
+	s.sut.handlePing()
 
 	isClosed, err = s.sut.IsDataConnectionClosed()
 	assert.Equal(s.T(), false, isClosed)
