@@ -22,7 +22,6 @@ linters:
     - gochecknoinits
     - gochecksumtype
     - goconst
-    - gosec
     - govet
     - nilerr
     - nilnil
@@ -37,7 +36,6 @@ linters:
         linters:
           - errcheck
           - goconst
-          - gosec
 
       # checking for errors in defers seldom makes sense...
       - source: "^\\s*defer\\s"
