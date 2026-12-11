@@ -2,13 +2,18 @@ package mdns
 
 import (
 	"errors"
+	"maps"
 	"net"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/enbility/go-avahi"
 	mocks "github.com/enbility/go-avahi/mocks"
 	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
@@ -183,15 +188,14 @@ func (a *AvahiSuite) Test_Avahi() {
 	a.sut.Shutdown()
 }
 
+// avahi does not keep TXT order, so a record not leading with txtvers is accepted
 func (a *AvahiSuite) Test_processAddedService_TxtversOrder() {
-	a.T().Skip("validateTxtversOrder is temporarily stricken; re-enable once avahi receive-side ordering is handled")
-
 	var cbCalled bool
 	cb := func(elements map[string]string, name, host, service string, addresses []net.IP, port int, remove bool) {
 		cbCalled = true
 	}
 
-	base := avahi.Service{
+	svc := avahi.Service{
 		Interface: 1,
 		Protocol:  0,
 		Name:      "TestService",
@@ -199,55 +203,11 @@ func (a *AvahiSuite) Test_processAddedService_TxtversOrder() {
 		Domain:    "local",
 		Host:      "localhost",
 		Address:   "127.0.0.1",
+		Txt:       [][]byte{[]byte("ski=abc123"), []byte("txtvers=1")},
 	}
-
-	// Positive: txtvers=1 leads the record — service is processed normally
-	cbCalled = false
-	svc := base
-	svc.Txt = [][]byte{[]byte("txtvers=1"), []byte("ski=abc123")}
 	err := a.sut.processAddedService(svc, cb)
 	assert.Nil(a.T(), err)
 	assert.True(a.T(), cbCalled)
-
-	// Positive: txtvers=1 is the only TXT entry — valid leading position
-	cbCalled = false
-	svc = base
-	svc.Txt = [][]byte{[]byte("txtvers=1")}
-	err = a.sut.processAddedService(svc, cb)
-	assert.Nil(a.T(), err)
-	assert.True(a.T(), cbCalled)
-
-	// Positive: empty TXT — no ordering constraint applies
-	cbCalled = false
-	svc = base
-	svc.Txt = nil
-	err = a.sut.processAddedService(svc, cb)
-	assert.Nil(a.T(), err)
-	assert.True(a.T(), cbCalled)
-
-	// Negative: txtvers=1 is present but not first — service is rejected
-	cbCalled = false
-	svc = base
-	svc.Txt = [][]byte{[]byte("ski=abc123"), []byte("txtvers=1")}
-	err = a.sut.processAddedService(svc, cb)
-	assert.NotNil(a.T(), err)
-	assert.False(a.T(), cbCalled)
-
-	// Negative: txtvers=1 is absent entirely — service is rejected
-	cbCalled = false
-	svc = base
-	svc.Txt = [][]byte{[]byte("ski=abc123"), []byte("id=test")}
-	err = a.sut.processAddedService(svc, cb)
-	assert.NotNil(a.T(), err)
-	assert.False(a.T(), cbCalled)
-
-	// Negative: wrong version value leads — service is rejected
-	cbCalled = false
-	svc = base
-	svc.Txt = [][]byte{[]byte("txtvers=2"), []byte("ski=abc123")}
-	err = a.sut.processAddedService(svc, cb)
-	assert.NotNil(a.T(), err)
-	assert.False(a.T(), cbCalled)
 }
 
 func (a *AvahiSuite) Test_Shutdown() {
@@ -448,8 +408,13 @@ func (a *AvahiSuite) Test_chanListener() {
 		int32(-1), int32(-1),
 		shipPairingZeroConfServiceType, shipZeroConfDomain,
 		uint32(0)).Return(a.serviceBrowserMock, nil).Once()
+	// instance of a previous browser, e.g. before an avahi reconnect
+	a.sut.serviceElements["Stale-_ship._tcp-local-0-1"] = map[string]string{}
 	available := a.sut.Start(api.PairingModeListener, true, cb)
 	assert.True(a.T(), available)
+	a.sut.muxEl.RLock()
+	assert.Equal(a.T(), 0, len(a.sut.serviceElements))
+	a.sut.muxEl.RUnlock()
 
 	time.Sleep(time.Second * 1)
 
@@ -492,7 +457,7 @@ func (a *AvahiSuite) Test_Avahi_ShutdownDuringReconnect() {
 
 	a.sut.setupSuccessful = true
 	a.sut.reconnectInProgress = true
-	go a.sut.attemptReconnect(nil, nil)
+	go a.sut.attemptReconnect(nil)
 
 	// shut down while the reconnect goroutine sleeps before its first attempt
 	time.Sleep(100 * time.Millisecond)
@@ -511,4 +476,165 @@ func (a *AvahiSuite) Test_Avahi_ShutdownDuringReconnect() {
 	a.sut.mux.Lock()
 	assert.True(a.T(), a.sut.manualShutdown)
 	a.sut.mux.Unlock()
+}
+
+// avahi reports a service instance per interface and protocol, removing one
+// instance must not report the service as removed while others still exist
+func (a *AvahiSuite) Test_RemoveServiceInstancePerInterface() {
+	removes := 0
+	cb := func(elements map[string]string, name, host, service string, addresses []net.IP, port int, remove bool) {
+		if remove {
+			removes++
+		}
+	}
+
+	instance := func(iface, protocol int32) avahi.Service {
+		return avahi.Service{
+			Interface: iface,
+			Protocol:  protocol,
+			Name:      "TestService",
+			Type:      "_ship._tcp",
+			Domain:    "local",
+			Host:      "localhost.local",
+			Address:   "192.168.1.1",
+			Port:      4711,
+			Txt:       [][]byte{[]byte("txtvers=1"), []byte("ski=1234")},
+		}
+	}
+	ipv4If1 := instance(1, avahi.ProtoInet)
+	ipv6If1 := instance(1, avahi.ProtoInet6)
+	ipv4If2 := instance(2, avahi.ProtoInet)
+	// shares the name prefix, must not keep "TestService" alive
+	otherService := instance(1, avahi.ProtoInet)
+	otherService.Name = "TestService2"
+
+	for _, service := range []avahi.Service{ipv4If1, ipv6If1, ipv4If2, otherService} {
+		assert.Nil(a.T(), a.sut.processAddedService(service, cb))
+	}
+
+	assert.Nil(a.T(), a.sut.processRemovedService(ipv4If1, cb))
+	assert.Equal(a.T(), 0, removes)
+
+	assert.Nil(a.T(), a.sut.processRemovedService(ipv6If1, cb))
+	assert.Equal(a.T(), 0, removes)
+
+	// remove of an instance that was never added, e.g. because its resolve failed
+	assert.Nil(a.T(), a.sut.processRemovedService(instance(3, avahi.ProtoInet), cb))
+	assert.Equal(a.T(), 0, removes)
+
+	assert.Nil(a.T(), a.sut.processRemovedService(ipv4If2, cb))
+	assert.Equal(a.T(), 1, removes)
+
+	assert.Nil(a.T(), a.sut.processRemovedService(otherService, cb))
+	assert.Equal(a.T(), 2, removes)
+
+	a.sut.muxEl.RLock()
+	assert.Equal(a.T(), 0, len(a.sut.serviceElements))
+	a.sut.muxEl.RUnlock()
+}
+
+// reconnectHookLogger runs hook on the first failed re-announce, which is logged outside a.mux
+type reconnectHookLogger struct {
+	logging.NoLogging
+	once sync.Once
+	hook func()
+}
+
+func (l *reconnectHookLogger) Debugf(format string, args ...interface{}) {
+	if strings.Contains(format, "re-announcing") {
+		l.once.Do(l.hook)
+	}
+}
+
+func (a *AvahiSuite) Test_Avahi_ReconnectKeepsInstanceIDs() {
+	someError := errors.New("some error")
+	newEntryGroupMock := mocks.NewEntryGroupInterface(a.T())
+
+	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil).Times(3)
+	a.entryGroupMock.EXPECT().AddService(mock.Anything, mock.Anything, mock.Anything, mock.Anything, shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything).Return(nil).Times(3)
+	a.entryGroupMock.EXPECT().Commit().Return(nil).Times(3)
+	ids := make(map[string]string)
+	for _, name := range []string{"first", "second", "third"} {
+		instanceID, err := a.sut.AnnounceService(shipZeroConfServiceType, name, 4289, []string{"more=more"})
+		assert.Nil(a.T(), err)
+		ids[name] = instanceID
+	}
+
+	a.avahiMock.EXPECT().Setup(mock.Anything).Return(nil).Once()
+	a.avahiMock.EXPECT().Start().Return().Once()
+	a.avahiMock.EXPECT().GetAPIVersion().Return(0, nil).Once()
+	a.avahiMock.EXPECT().ServiceBrowserNew(
+		mock.AnythingOfType("chan avahi.Service"),
+		mock.AnythingOfType("chan avahi.Service"),
+		int32(-1), int32(-1),
+		shipZeroConfServiceType, shipZeroConfDomain,
+		uint32(0)).Return(a.serviceBrowserMock, nil).Once()
+	a.avahiMock.EXPECT().EntryGroupNew().Return(newEntryGroupMock, nil)
+	a.avahiMock.EXPECT().EntryGroupFree(mock.Anything).Return().Maybe()
+
+	// the first re-announce fails, then one of the others is unannounced before it is re-announced
+	var failed, unannounced, kept string
+	newEntryGroupMock.EXPECT().AddService(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, shipZeroConfDomain, "", mock.Anything, mock.Anything).
+		Run(func(_ int32, _ int32, _ uint32, name string, _ string, _ string, _ string, _ uint16, _ [][]byte) {
+			if failed == "" {
+				failed = ids[name]
+			}
+		}).Return(nil)
+	newEntryGroupMock.EXPECT().Commit().Return(someError).Once()
+	newEntryGroupMock.EXPECT().Commit().Return(nil).Maybe()
+
+	logging.SetLogging(&reconnectHookLogger{hook: func() {
+		for _, instanceID := range ids {
+			switch {
+			case instanceID == failed:
+			case unannounced == "":
+				unannounced = instanceID
+			default:
+				kept = instanceID
+			}
+		}
+		assert.Nil(a.T(), a.sut.UnannounceService(unannounced))
+	}})
+	defer logging.SetLogging(&logging.NoLogging{})
+
+	a.sut.attemptReconnect(nil)
+
+	a.sut.mux.Lock()
+	assert.ElementsMatch(a.T(), []string{failed, kept}, slices.Collect(maps.Keys(a.sut.serviceInstances)))
+	assert.ElementsMatch(a.T(), []string{failed, kept}, slices.Collect(maps.Keys(a.sut.instanceEntryGroups)))
+	a.sut.mux.Unlock()
+
+	// the instance IDs handed out before the reconnect must still withdraw the announcements
+	assert.Nil(a.T(), a.sut.UnannounceService(kept))
+	assert.Nil(a.T(), a.sut.UnannounceService(failed))
+}
+
+func (a *AvahiSuite) Test_Avahi_ReconnectSkipsUnannouncedShipService() {
+	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil).Once()
+	a.entryGroupMock.EXPECT().AddService(mock.Anything, mock.Anything, mock.Anything, mock.Anything, shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything).Return(nil).Once()
+	a.entryGroupMock.EXPECT().Commit().Return(nil).Once()
+	a.avahiMock.EXPECT().EntryGroupFree(a.entryGroupMock).Return().Once()
+
+	instanceID, err := a.sut.AnnounceService(shipZeroConfServiceType, "test", 4289, []string{"more=more"})
+	assert.Nil(a.T(), err)
+	assert.Nil(a.T(), a.sut.UnannounceService(instanceID))
+
+	a.avahiMock.EXPECT().Setup(mock.Anything).Return(nil).Once()
+	a.avahiMock.EXPECT().Start().Return().Once()
+	a.avahiMock.EXPECT().GetAPIVersion().Return(0, nil).Once()
+	a.avahiMock.EXPECT().ServiceBrowserNew(
+		mock.AnythingOfType("chan avahi.Service"),
+		mock.AnythingOfType("chan avahi.Service"),
+		int32(-1), int32(-1),
+		shipZeroConfServiceType, shipZeroConfDomain,
+		uint32(0)).Return(a.serviceBrowserMock, nil).Once()
+
+	// a withdrawn service must not come back after a reconnect
+	a.sut.autoReconnect = true
+	a.sut.avahiCallback(avahi.Disconnected)
+	assert.Eventually(a.T(), func() bool {
+		a.sut.reconnectMux.Lock()
+		defer a.sut.reconnectMux.Unlock()
+		return !a.sut.reconnectInProgress
+	}, 5*time.Second, 50*time.Millisecond)
 }
