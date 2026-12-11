@@ -47,13 +47,13 @@ func TestCreateCertificate_ErrorPaths(t *testing.T) {
 	})
 
 	// Test 2: rand.Int error (line 56-57)
-	// This uses a custom mock that fails only after successful key generation
+	// This uses a custom mock that fails only the serial number read
 	t.Run("RandInt_Error", func(t *testing.T) {
 		// since Go 1.26 key generation ignores a custom random source, which shifts the call count
 		t.Setenv("GODEBUG", "cryptocustomrand=1")
 
 		oldReader := rand.Reader
-		rand.Reader = &mockPartialFailingReader{failAfterNCalls: 2, realReader: oldReader} // Fail on 3rd call (after key gen)
+		rand.Reader = mockSerialFailingReader{realReader: oldReader}
 		defer func() { rand.Reader = oldReader }()
 
 		cert, err := CreateCertificate("test", "org", "DE", "CN")
@@ -93,19 +93,16 @@ func TestCreateCertificate_ErrorPaths(t *testing.T) {
 	})
 }
 
-// mockPartialFailingReader fails after N successful calls
-type mockPartialFailingReader struct {
-	failAfterNCalls int
-	callCount       int
-	realReader      io.Reader
+// mockSerialFailingReader fails only rand.Int's 17-byte read for the 130-bit serial number, so it
+// does not depend on whether key generation uses the custom reader (ignored from Go 1.26 on)
+type mockSerialFailingReader struct {
+	realReader io.Reader
 }
 
-func (m *mockPartialFailingReader) Read(p []byte) (n int, err error) {
-	m.callCount++
-	if m.callCount > m.failAfterNCalls {
+func (m mockSerialFailingReader) Read(p []byte) (n int, err error) {
+	if len(p) == 17 {
 		return 0, errors.New("random int generation failure")
 	}
-	// Use real random for initial calls
 	return m.realReader.Read(p)
 }
 
