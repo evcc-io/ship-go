@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/ship"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/ship"
 	"github.com/gorilla/websocket"
 )
 

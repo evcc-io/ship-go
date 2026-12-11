@@ -14,8 +14,8 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/util"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/util"
 ) // #nosec G505
 
 // SHIP 9.1: the ciphers are reported insecure but are defined to be used by SHIP

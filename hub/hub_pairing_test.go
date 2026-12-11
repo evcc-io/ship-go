@@ -18,9 +18,9 @@ import (
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
-	"github.com/enbility/ship-go/mocks"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/mocks"
 )
 
 // CompositeMdnsMock combines both MdnsInterface and MdnsPairingInterface

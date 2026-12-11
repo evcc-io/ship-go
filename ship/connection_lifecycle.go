@@ -3,9 +3,9 @@ package ship
 import (
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/model"
-	"github.com/enbility/ship-go/util"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/model"
+	"github.com/evcc-io/ship-go/util"
 )
 
 // validCloseReason maps a free-form close reason to a valid SHIP

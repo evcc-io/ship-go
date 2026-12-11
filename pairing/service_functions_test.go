@@ -4,8 +4,8 @@ import (
 	"crypto/x509"
 	"testing"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 )

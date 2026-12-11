@@ -1,8 +1,8 @@
 package ship
 
 import (
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // ApprovePendingHandshake invoked when pairing for a pending request is approved

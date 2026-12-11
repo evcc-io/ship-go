@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
 )
 
 // Service implements ShipPairingServiceInterface as an orchestrator for pairing components

@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enbility/ship-go/logging"
+	"github.com/evcc-io/ship-go/logging"
 )
 
 // AddCuReplacementTracker manages the Device Replacement Timing Logic for AddCu devices.

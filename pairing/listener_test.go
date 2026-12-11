@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/mocks"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/mocks"
 )
 
 // ListenerTestSuite contains tests for SHIP Pairing Service Listener (devA) functionality

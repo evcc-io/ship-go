@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
-	"github.com/enbility/ship-go/logging"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/logging"
 )
 
 var _ api.MdnsReportInterface = (*Hub)(nil)

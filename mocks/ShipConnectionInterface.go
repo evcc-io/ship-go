@@ -5,8 +5,8 @@
 package mocks
 
 import (
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/model"
 	mock "github.com/stretchr/testify/mock"
 )
 

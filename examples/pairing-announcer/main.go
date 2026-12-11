@@ -24,11 +24,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
-	"github.com/enbility/ship-go/hub"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/mdns"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/hub"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/mdns"
 )
 
 // DebugLogger implements logging.LoggingInterface to show debug output

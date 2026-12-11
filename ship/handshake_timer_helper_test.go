@@ -4,8 +4,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // noOpInfoProvider is a minimal implementation for tests that need to avoid mock race conditions

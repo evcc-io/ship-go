@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/enbility/ship-go/api"
+	"github.com/evcc-io/ship-go/api"
 )
 
 // FingerprintFromCertificate calculates SHA-256 fingerprint of the given certificate

@@ -7,7 +7,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 
-	"github.com/enbility/ship-go/api"
+	"github.com/evcc-io/ship-go/api"
 )
 
 // HMACCalculator implements the PairingCryptoInterface for HMAC operations

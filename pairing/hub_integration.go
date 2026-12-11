@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
 )
 
 // PairingMode represents the mode of pairing service operation

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // Handshake Pin covers the states smePin...

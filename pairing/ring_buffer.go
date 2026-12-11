@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enbility/ship-go/api"
+	"github.com/evcc-io/ship-go/api"
 )
 
 // PairingHistoryProviderInterface - Used internally by the pairing package and unit tests

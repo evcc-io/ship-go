@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/enbility/go-avahi"
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/util"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/util"
 )
 
 var ErrNoInterfacesAvailable = errors.New("none of the configured interfaces are available")

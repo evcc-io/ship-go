@@ -1,10 +1,10 @@
-module github.com/enbility/ship-go
+module github.com/evcc-io/ship-go
 
 go 1.25.0
 
 require (
 	github.com/enbility/go-avahi v1.1.0
-	github.com/enbility/zeroconf/v3 v3.0.0
+	github.com/evcc-io/zeroconf/v3 v3.0.1-0.20261211124215-7a9cc31f7b82
 	github.com/gorilla/websocket v1.5.3
 	github.com/sasha-s/go-deadlock v0.3.5
 	github.com/stretchr/testify v1.11.1

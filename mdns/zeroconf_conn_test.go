@@ -6,7 +6,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/enbility/zeroconf/v3/mocks"
+	"github.com/evcc-io/zeroconf/v3/mocks"
 	"github.com/stretchr/testify/require"
 )
 

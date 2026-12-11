@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/enbility/ship-go/mocks"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/mocks"
+	"github.com/evcc-io/ship-go/model"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"

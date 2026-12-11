@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // SafeConnectionTracker is a thread-safe implementation of ShipConnectionInfoProviderInterface

@@ -3,7 +3,7 @@ package hub
 import (
 	"sync"
 
-	"github.com/enbility/ship-go/api"
+	"github.com/evcc-io/ship-go/api"
 )
 
 // TestRingBufferPersistence implements RingBufferPersistence for testing

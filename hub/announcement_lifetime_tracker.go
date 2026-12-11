@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enbility/ship-go/logging"
+	"github.com/evcc-io/ship-go/logging"
 )
 
 // AnnouncementLifetimeTracker manages the 15-minute announcement lifetime after

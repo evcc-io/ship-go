@@ -6,7 +6,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/enbility/ship-go/logging"
+	"github.com/evcc-io/ship-go/logging"
 )
 
 // logConnectionError logs connection errors with appropriate severity levels

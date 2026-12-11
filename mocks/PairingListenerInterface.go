@@ -7,7 +7,7 @@ package mocks
 import (
 	"context"
 
-	"github.com/enbility/ship-go/api"
+	"github.com/evcc-io/ship-go/api"
 	mock "github.com/stretchr/testify/mock"
 )
 

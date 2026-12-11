@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // Access methods identification (SHIP 13.4.6) covers the state SmeAccessMethodsRequest.

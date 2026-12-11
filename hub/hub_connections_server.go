@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/ship"
-	"github.com/enbility/ship-go/util"
-	"github.com/enbility/ship-go/ws"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/ship"
+	"github.com/evcc-io/ship-go/util"
+	"github.com/evcc-io/ship-go/ws"
 	"github.com/gorilla/websocket"
 )
 

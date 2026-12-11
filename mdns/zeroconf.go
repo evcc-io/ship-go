@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/zeroconf/v3"
-	zeroconfapi "github.com/enbility/zeroconf/v3/api"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/zeroconf/v3"
+	zeroconfapi "github.com/evcc-io/zeroconf/v3/api"
 )
 
 // ZeroconfServerInterface abstracts zeroconf.Server for testing

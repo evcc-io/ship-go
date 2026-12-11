@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/enbility/ship-go/util"
+	"github.com/evcc-io/ship-go/util"
 )
 
 // ServiceIdentity represents the public API struct for service identity information.

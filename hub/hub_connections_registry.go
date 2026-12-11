@@ -3,11 +3,11 @@ package hub
 import (
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/model"
-	"github.com/enbility/ship-go/ship"
-	"github.com/enbility/ship-go/ws"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/model"
+	"github.com/evcc-io/ship-go/ship"
+	"github.com/evcc-io/ship-go/ws"
 	"github.com/gorilla/websocket"
 )
 

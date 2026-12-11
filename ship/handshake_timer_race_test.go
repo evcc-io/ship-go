@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/enbility/ship-go/model"
+	"github.com/evcc-io/ship-go/model"
 	"github.com/stretchr/testify/assert"
 )
 

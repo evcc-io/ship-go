@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/enbility/ship-go/util"
+	"github.com/evcc-io/ship-go/util"
 )
 
 // PairingType defines the type of pairing mechanism used for a service.

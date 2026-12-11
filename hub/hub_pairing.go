@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/enbility/ship-go/api"
-	"github.com/enbility/ship-go/cert"
-	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/ship-go/model"
-	"github.com/enbility/ship-go/pairing"
-	"github.com/enbility/ship-go/util"
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/logging"
+	"github.com/evcc-io/ship-go/model"
+	"github.com/evcc-io/ship-go/pairing"
+	"github.com/evcc-io/ship-go/util"
 )
 
 // AutoTrustEstablishmentRequest contains the required parameters for establishing auto trust via pairing
