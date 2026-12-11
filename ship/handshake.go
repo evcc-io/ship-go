@@ -26,16 +26,11 @@ func (c *ShipConnection) handleShipMessage(timeout bool, message []byte) {
 
 				_ = c.sendShipModel(model.MsgTypeEnd, closeMessage)
 
-				// wait a bit to let it send
-				<-time.After(500 * time.Millisecond)
-
-				//
-				c.dataWriter.CloseDataConnection(4001, "close")
-				c.infoProvider.HandleConnectionClosed(c, c.getState() == model.SmeStateComplete)
+				// stops the handshake timer and reports the close once; the queued confirm is flushed first
+				c.CloseConnection(false, 4001, "close")
 			case model.ConnectionClosePhaseTypeConfirm:
 				// we got a confirmation so close this connection
-				c.dataWriter.CloseDataConnection(4001, "close")
-				c.infoProvider.HandleConnectionClosed(c, c.getState() == model.SmeStateComplete)
+				c.CloseConnection(false, 4001, "close")
 			}
 
 			return
@@ -211,6 +206,12 @@ func (c *ShipConnection) handleState(timeout bool, message []byte) {
 		c.handshakePin_Init()
 
 	case model.SmePinStateCheckListen:
+		if timeout {
+			c.endHandshakeWithError(fmt.Errorf("%w: no PIN state from remote SKI %s within %v",
+				api.ErrConnectionTimeout, c.remoteSKI, pinAskInitTimeout))
+			return
+		}
+		c.stopTimerSafe()
 		c.handshakePin_smePinStateCheckListen(message)
 
 	case model.SmePinStateCheckOk:
