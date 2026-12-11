@@ -96,6 +96,25 @@ func TestJsonFromEEBUSJsonIndented(t *testing.T) {
 	}
 }
 
+// Brackets inside string values must not be converted
+func TestJsonFromEEBUSJsonBracketsInsideStrings(t *testing.T) {
+	tests := []struct {
+		in, expected string
+	}{
+		{`{"accessMethods":[{"id":"BRAND-},{x"}]}`, `{"accessMethods":{"id":"BRAND-},{x"}}`},
+		{`{"accessMethods":[{"id":"BRAND[]X"}]}`, `{"accessMethods":{"id":"BRAND[]X"}}`},
+		{`{"label":[{"a":"x[{y"},{"b":"v}]z"}]}`, `{"label":{"a":"x[{y","b":"v}]z"}}`},
+		{`{"complexData":[[{"a":1},{"b":"[]"}],[{"a":3}]]}`, `{"complexData":[{"a":1,"b":"[]"},{"a":3}]}`},
+	}
+
+	for _, tt := range tests {
+		got := string(JsonFromEEBUSJson([]byte(tt.in)))
+		if got != tt.expected {
+			t.Errorf("\nInput:\n  %s\nExpected:\n  %s\ngot:\n  %s", tt.in, tt.expected, got)
+		}
+	}
+}
+
 func TestJsonIntoEEBUSJson(t *testing.T) {
 	jsonTest := `{"datagram":{"header":{"specificationVersion":"1.2.0","addressSource":{"device":"d:_i:3210_EVSE","entity":[1,1],"feature":6},"addressDestination":{"device":"d:_i:3210_HEMS","entity":[1],"feature":1},"msgCounter":194,"msgCounterReference":4890,"cmdClassifier":"reply"},"payload":{"cmd":[{"deviceClassificationManufacturerData":{"deviceName":"","deviceCode":"","brandName":"","powerSource":"mains3Phase"}}]}}}`
 	jsonExpected := `{"datagram":[{"header":[{"specificationVersion":"1.2.0"},{"addressSource":[{"device":"d:_i:3210_EVSE"},{"entity":[1,1]},{"feature":6}]},{"addressDestination":[{"device":"d:_i:3210_HEMS"},{"entity":[1]},{"feature":1}]},{"msgCounter":194},{"msgCounterReference":4890},{"cmdClassifier":"reply"}]},{"payload":[{"cmd":[[{"deviceClassificationManufacturerData":[{"deviceName":""},{"deviceCode":""},{"brandName":""},{"powerSource":"mains3Phase"}]}]]}]}]}`

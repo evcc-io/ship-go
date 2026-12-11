@@ -14,17 +14,88 @@ func JsonFromEEBUSJson(data []byte) []byte {
 	// messages. Trim it first so the remaining bytes are valid JSON.
 	data = bytes.Trim(data, "\x00")
 
-	// Compact JSON to remove extra whitespaces
-	var compacted bytes.Buffer
-	if err := json.Compact(&compacted, data); err == nil {
-		data = compacted.Bytes()
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+
+	var result bytes.Buffer
+	if _, err := eebusValueToJson(dec, &result); err != nil || dec.More() {
+		// leave invalid json to the caller's unmarshal error
+		return data
 	}
 
-	var result = bytes.ReplaceAll(data, []byte("[{"), []byte("{"))
-	result = bytes.ReplaceAll(result, []byte("},{"), []byte(","))
-	result = bytes.ReplaceAll(result, []byte("}]"), []byte("}"))
-	result = bytes.ReplaceAll(result, []byte("[]"), []byte("{}"))
-	return result
+	return result.Bytes()
+}
+
+// eebusValueToJson writes the next value from dec in standard json format and reports
+// whether it was an object. Walking tokens keeps string values untouched.
+func eebusValueToJson(dec *json.Decoder, out *bytes.Buffer) (bool, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return false, err
+	}
+
+	switch tok {
+	case json.Delim('{'):
+		out.WriteByte('{')
+		for i := 0; dec.More(); i++ {
+			key, err := dec.Token()
+			if err != nil {
+				return false, err
+			}
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			b, _ := json.Marshal(key)
+			out.Write(b)
+			out.WriteByte(':')
+			if _, err := eebusValueToJson(dec, out); err != nil {
+				return false, err
+			}
+		}
+		_, err := dec.Token()
+		out.WriteByte('}')
+		return true, err
+
+	case json.Delim('['):
+		// an array of objects (or an empty array) is an EEBUS object: merge its members
+		var items [][]byte
+		allObjects := true
+		for dec.More() {
+			var item bytes.Buffer
+			isObject, err := eebusValueToJson(dec, &item)
+			if err != nil {
+				return false, err
+			}
+			allObjects = allObjects && isObject
+			items = append(items, item.Bytes())
+		}
+		if _, err := dec.Token(); err != nil {
+			return false, err
+		}
+
+		if !allObjects {
+			out.WriteByte('[')
+			out.Write(bytes.Join(items, []byte(",")))
+			out.WriteByte(']')
+			return false, nil
+		}
+
+		var members [][]byte
+		for _, item := range items {
+			if len(item) > 2 {
+				members = append(members, item[1:len(item)-1])
+			}
+		}
+		out.WriteByte('{')
+		out.Write(bytes.Join(members, []byte(",")))
+		out.WriteByte('}')
+		return false, nil
+
+	default:
+		b, err := json.Marshal(tok)
+		out.Write(b)
+		return false, err
+	}
 }
 
 // convert objects in json to be arrays with each field being an array alement as eebus expects it
