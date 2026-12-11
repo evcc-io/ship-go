@@ -456,12 +456,12 @@ func TestIPDialSendsHostNameAsSNI(t *testing.T) {
 	server.TLS = &tls.Config{
 		Certificates: []tls.Certificate{serverCert},
 		ClientAuth:   tls.RequireAnyClientCert,
-		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		VerifyConnection: func(state tls.ConnectionState) error {
 			select {
-			case sni <- hello.ServerName:
+			case sni <- state.ServerName:
 			default:
 			}
-			return nil, nil
+			return nil
 		},
 	}
 	server.StartTLS()
