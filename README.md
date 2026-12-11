@@ -7,6 +7,12 @@
 >
 > Many thanks to [enbility](https://github.com/enbility) for creating the original library.
 
+This library provides an implementation of SHIP 1.0.1 in [go](https://golang.org), which is part of the [EEBUS](https://eebus.org) specification.
+
+Basic understanding of the EEBUS concepts SHIP and SPINE to use this library is required. Please check the corresponding specifications on the [EEBUS downloads website](https://www.eebus.org/media-downloads/).
+
+This repository was started as part of the [eebus-go](https://github.com/evcc-io/eebus-go) before it was moved into its own repository and this separate go package.
+
 ## Changes compared to enbility/ship-go
 
 - Hub connection lifecycle: no new connections are registered after `Shutdown`, connections being established count against the connection limit, and a remote service is reported as connected only once
@@ -15,12 +21,6 @@
 - Pairing: a request is accepted only once under concurrent delivery, the pairing context is renewed when the hub restarts, and the caller's secret is not zeroed when an announcement stops
 - mDNS: an avahi reconnect no longer undoes `Shutdown`
 - Dial failures with `EINVAL` are logged at debug level
-
-This library provides an implementation of SHIP 1.0.1 in [go](https://golang.org), which is part of the [EEBUS](https://eebus.org) specification.
-
-Basic understanding of the EEBUS concepts SHIP and SPINE to use this library is required. Please check the corresponding specifications on the [EEBUS downloads website](https://www.eebus.org/media-downloads/).
-
-This repository was started as part of the [eebus-go](https://github.com/evcc-io/eebus-go) before it was moved into its own repository and this separate go package.
 
 ## Overview
 
