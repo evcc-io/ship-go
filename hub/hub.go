@@ -50,6 +50,10 @@ type Hub struct {
 	// see SHIP 12.2.2 and hub_connections_dialstate.go
 	connectionsInitiating map[string]*dialState
 
+	// at most one connection per SKI held back on the smaller-SKI side of a double
+	// connection, before its SHIP handshake (SHIP 12.2.2). Guarded by muxCon, see parkConnection
+	parked map[string]*parkedConnection
+
 	// set by Shutdown under muxCon: no further connection attempts, and a connection established afterwards is not registered
 	shutDown bool
 
@@ -371,7 +375,13 @@ func (h *Hub) Shutdown() {
 	// before the timers are stopped: a callback that fired already must not dial any more
 	h.muxCon.Lock()
 	h.shutDown = true
+	parked := h.parked
+	h.parked = nil
 	h.muxCon.Unlock()
+
+	for _, p := range parked {
+		h.closeParked(p, "hub shutdown")
+	}
 
 	// Cancel all pending connection delay timers
 	h.muxTimers.Lock()

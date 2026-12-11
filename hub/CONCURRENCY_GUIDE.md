@@ -26,15 +26,15 @@ The dial-state `mux` and the tracker `mutex` fields are leaves: no other lock is
 
 | Field | Declared at | Guards |
 |-------|-------------|--------|
-| `Hub.muxStarted` | `hub.go:100` | `hasStarted`, `serverStarted`, `serverStartErr` |
-| `Hub.muxAnnouncements` | `hub.go:118` | `activeAnnouncements` |
-| `Hub.muxPairingListener` | `hub.go:110` | `activePairingListener`, `pairingCtx`/`pairingCancel` renewal in `Start()` |
-| `Hub.muxPairing` | `hub.go:106` | `pairingService`, `pairingConfig` |
-| `Hub.muxCon` | `hub.go:96` | `connections`, `connectionsInitiating`, `connectionsIncoming`, `shutDown`, `maxConnections` |
-| `Hub.muxTimers` | `hub.go:90` | `connectionDelayTimers` |
-| `Hub.muxConAttempt` | `hub.go:97` | `connectionAttemptCounter`, `connectionAttemptRunning` |
-| `Hub.muxReg` | `hub.go:98` | `remoteServices`, `autoaccept`, `ServiceDetails` connection state compare-and-set |
-| `Hub.muxMdns` | `hub.go:99` | `knownMdnsEntries` |
+| `Hub.muxStarted` | `hub.go:104` | `hasStarted`, `serverStarted`, `serverStartErr` |
+| `Hub.muxAnnouncements` | `hub.go:122` | `activeAnnouncements` |
+| `Hub.muxPairingListener` | `hub.go:114` | `activePairingListener`, `pairingCtx`/`pairingCancel` renewal in `Start()` |
+| `Hub.muxPairing` | `hub.go:110` | `pairingService`, `pairingConfig` |
+| `Hub.muxCon` | `hub.go:100` | `connections`, `connectionsInitiating`, `connectionsIncoming`, `parked`, `shutDown`, `maxConnections` |
+| `Hub.muxTimers` | `hub.go:94` | `connectionDelayTimers` |
+| `Hub.muxConAttempt` | `hub.go:101` | `connectionAttemptCounter`, `connectionAttemptRunning` |
+| `Hub.muxReg` | `hub.go:102` | `remoteServices`, `autoaccept`, `ServiceDetails` connection state compare-and-set |
+| `Hub.muxMdns` | `hub.go:103` | `knownMdnsEntries` |
 | `dialState.mux` | `hub_connections_dialstate.go:17` | `conn`, `superseded` of one outgoing dial |
 | `AddCuReplacementTracker.mutex` | `addcu_replacement_tracker.go:62` | tracked ShipID, disconnection time, timer |
 | `AnnouncementLifetimeTracker.mutex` | `announcement_lifetime_tracker.go:43` | `timers` |
@@ -43,19 +43,19 @@ The dial-state `mux` and the tracker `mutex` fields are leaves: no other lock is
 
 Hub-internal:
 
-- `muxStarted → muxCon`, `muxStarted → muxPairingListener` (`Start`, `hub.go:193`)
-- `muxStarted → muxPairing` (`Start` via `initializePairingServiceWithConfig`/`startPairingService`; `SetPairingService`, `hub_pairing.go:274`)
+- `muxStarted → muxCon`, `muxStarted → muxPairingListener` (`Start`, `hub.go:197`)
+- `muxStarted → muxPairing` (`Start` via `initializePairingServiceWithConfig`/`startPairingService`; `SetPairingService`, `hub_pairing.go:276`)
 - `muxStarted → muxReg`, `muxStarted → muxCon → muxReg`, `muxStarted → AddCuReplacementTracker.mutex` (`Start` via `startAddCuReplacementTimersForOfflineDevices` and `GetTrustedAddCuDevice`)
-- `muxCon → muxReg` (`connectionForService`, `hub_connections_registry.go:237`)
-- `muxCon → muxTimers → muxConAttempt` (`registerConnection` → `cancelConnectionDelayTimer`, `hub_connections_registry.go:158`)
-- `muxTimers → muxConAttempt` (`Shutdown`, `hub.go:378`; `cancelConnectionDelayTimer`, `hub_connections_timers.go:68`)
-- `muxAnnouncements → AnnouncementLifetimeTracker.mutex` (`StopAnnouncementTo`, `hub_pairing.go:516`)
+- `muxCon → muxReg` (`connectionForService`, `hub_connections_registry.go:230`)
+- `muxCon → muxTimers → muxConAttempt` (`registerConnection` → `cancelConnectionDelayTimer`, `hub_connections_registry.go:151`)
+- `muxTimers → muxConAttempt` (`Shutdown`, `hub.go:388`; `cancelConnectionDelayTimer`, `hub_connections_timers.go:68`)
+- `muxAnnouncements → AnnouncementLifetimeTracker.mutex` (`StopAnnouncementTo`, `hub_pairing.go:518`)
 
 Into the pairing service, listener and mDNS (these locks live in `pairing/` and `mdns/`):
 
-- `muxPairingListener → Service.mux → PairingListener.mux` (`enablePairingListener` → `CreateListener` stops the previous listener, `hub_pairing.go:365`)
-- `muxPairingListener → PairingListener.mux → MdnsManager.mux` (`enablePairingListener` → `StartListening` → `SearchPairingServices`; `stopPairingListener`, `hub_pairing.go:399`)
-- `muxAnnouncements → Service.mux` (`StartAnnouncementTo` → `CreateAnnouncer`, `hub_pairing.go:459`)
+- `muxPairingListener → Service.mux → PairingListener.mux` (`enablePairingListener` → `CreateListener` stops the previous listener, `hub_pairing.go:367`)
+- `muxPairingListener → PairingListener.mux → MdnsManager.mux` (`enablePairingListener` → `StartListening` → `SearchPairingServices`; `stopPairingListener`, `hub_pairing.go:401`)
+- `muxAnnouncements → Service.mux` (`StartAnnouncementTo` → `CreateAnnouncer`, `hub_pairing.go:461`)
 - `muxAnnouncements → PairingAnnouncer.mux → mDNS provider` (`StartAnnouncementTo` → `Announce`; `StopAnnouncementTo` and `Shutdown` → `StopAnnouncement`)
 
 Callbacks back into the hub:

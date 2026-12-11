@@ -30,6 +30,14 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 	// Use the new atomic method to avoid race conditions
 	wasRegistered := h.UnregisterConnectionIfMatch(remoteSki, connection)
 
+	// SHIP 12.2.2: the peer closed the registered connection of a double connection, so it
+	// keeps the one parked here. Adopted last, after the disconnect of this one is reported.
+	if wasRegistered {
+		if parked := h.takeParked(remoteSki, nil); parked != nil {
+			defer h.adoptParked(parked)
+		}
+	}
+
 	// This connection was displaced by a more recent one to the same SKI (SHIP 12.2.2).
 	// The peer is still connected, so reporting a disconnect here would tear down the
 	// application state belonging to the connection that just won.

@@ -303,9 +303,11 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, serverName,
 
 	// SHIP 12.2.2: if a connection to this SKI is already registered, the bigger SKI
 	// keeps the most recent one - which is what registerConnection does when it
-	// displaces the older connection.
+	// displaces the older connection. The smaller SKI holds the new one back and lets
+	// the peer decide.
 	if h.doubleConnectionAction(remoteService.SKI()) == dcPark {
-		logging.Log().Debug("double connection on the smaller-SKI side, keeping the most recent one for now", remoteService.SKI())
+		h.parkConnection(conn, remoteService, ship.ShipRoleClient)
+		return nil
 	}
 
 	// Create and setup SHIP connection
