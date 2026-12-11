@@ -34,6 +34,9 @@ type PairingListener struct {
 
 	// Thread safety
 	mux sync.RWMutex
+
+	// requestMux serialises request evaluation so concurrent deliveries cannot both be accepted
+	requestMux sync.Mutex
 }
 
 // NewPairingListener creates a new pairing listener
@@ -69,7 +72,8 @@ func (l *PairingListener) StartListening(ctx context.Context, secret api.Pairing
 	}
 
 	// Setup context and secret
-	l.ctx, l.cancel = context.WithCancel(ctx)
+	ctx, l.cancel = context.WithCancel(ctx)
+	l.ctx = ctx
 	l.secret = make(api.PairingSecret, len(secret))
 	copy(l.secret, secret)
 	l.startTime = time.Now()
@@ -79,7 +83,7 @@ func (l *PairingListener) StartListening(ctx context.Context, secret api.Pairing
 	go func() {
 		<-ctx.Done()
 		l.mux.Lock()
-		if l.listening {
+		if l.listening && l.ctx == ctx {
 			l.stopListeningInternal()
 		}
 		l.mux.Unlock()
@@ -284,6 +288,9 @@ func (l *PairingListener) handlePairingRequest(txtRecord *api.ShipPairingTXT) bo
 
 // handleMdnsDiscovery processes mDNS discoveries (internal method for testing)
 func (l *PairingListener) handleMdnsDiscovery(txtRecord *api.ShipPairingTXT) bool {
+	l.requestMux.Lock()
+	defer l.requestMux.Unlock()
+
 	l.mux.RLock()
 	listening := l.listening
 	l.mux.RUnlock()
