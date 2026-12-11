@@ -1,6 +1,7 @@
 package mdns
 
 import (
+	"bytes"
 	"errors"
 	"maps"
 	"net"
@@ -40,6 +41,7 @@ func (a *AvahiSuite) BeforeTest(suiteName, testName string) {
 	a.avahiMock = mocks.NewServerInterface(a.T())
 	a.serviceBrowserMock = mocks.NewServiceBrowserInterface(a.T())
 	a.entryGroupMock = mocks.NewEntryGroupInterface(a.T())
+	expectAvahiTTLRecords(a.entryGroupMock)
 	a.serviceResolverMock = mocks.NewServiceResolverInterface(a.T())
 
 	a.sut.avServer = a.avahiMock
@@ -482,11 +484,6 @@ func (a *AvahiSuite) Test_SetAutoAcceptUpdatesTxtInPlace() {
 	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil).Once()
 	a.entryGroupMock.EXPECT().AddService(mock.Anything, mock.Anything, mock.Anything, "serviceName", shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything).Return(nil).Once()
 	a.entryGroupMock.EXPECT().Commit().Return(nil).Once()
-	// avahi rejects a second entry with the same name, the TXT record must change in place
-	a.entryGroupMock.EXPECT().UpdateServiceTxt(int32(1), mock.Anything, uint32(0), "serviceName", shipZeroConfServiceType, shipZeroConfDomain,
-		mock.MatchedBy(func(txt [][]byte) bool {
-			return slices.ContainsFunc(txt, func(t []byte) bool { return string(t) == "register=true" })
-		})).Return(nil).Once()
 
 	mgr := NewMDNS("test", "brand", "model", "EnergyManagementSystem", "12345", nil, "shipid", "serviceName", 4729, nil, MdnsProviderSelectionAll)
 	mgr.mdnsProvider = a.sut
@@ -495,6 +492,30 @@ func (a *AvahiSuite) Test_SetAutoAcceptUpdatesTxtInPlace() {
 	mgr.SetAutoAccept(true)
 	assert.True(a.T(), mgr.isServiceAnnounced())
 	assert.Contains(a.T(), a.sut.instanceStates[mgr.announcedInstanceID()].Txt, "register=true")
+
+	// avahi rejects a second entry with the same name, the TXT record must change in place
+	a.entryGroupMock.AssertCalled(a.T(), "AddRecord", int32(1), int32(avahi.ProtoUnspec), uint32(avahi.PublishUnique|avahi.PublishUpdate),
+		"serviceName._ship._tcp.local", uint16(dnsClassIN), uint16(dnsTypeTXT), uint32(avahiRecordTTL),
+		mock.MatchedBy(func(rdata []byte) bool { return bytes.Contains(rdata, []byte("\x0dregister=true")) }))
+}
+
+// expectAvahiTTLRecords accepts the AddRecord calls that set the 120 s TTL after AddService
+func expectAvahiTTLRecords(eg *mocks.EntryGroupInterface) {
+	eg.EXPECT().AddRecord(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, uint32(avahiRecordTTL), mock.Anything).Return(nil).Maybe()
+}
+
+func TestSetAvahiServiceTTL(t *testing.T) {
+	eg := mocks.NewEntryGroupInterface(t)
+	typeWire := []byte("\x0c_shippairing\x04_tcp\x05local\x00")
+
+	eg.EXPECT().AddRecord(int32(2), int32(avahi.ProtoUnspec), uint32(avahi.PublishUpdate), "_shippairing._tcp.local",
+		uint16(dnsClassIN), uint16(dnsTypePTR), uint32(120), append([]byte("\x05a.b c"), typeWire...)).Return(nil).Once()
+	eg.EXPECT().AddRecord(int32(2), int32(avahi.ProtoUnspec), uint32(avahi.PublishUpdate), "_services._dns-sd._udp.local",
+		uint16(dnsClassIN), uint16(dnsTypePTR), uint32(120), typeWire).Return(nil).Once()
+	eg.EXPECT().AddRecord(int32(2), int32(avahi.ProtoUnspec), uint32(avahi.PublishUnique|avahi.PublishUpdate), "a\\.b\\032c._shippairing._tcp.local",
+		uint16(dnsClassIN), uint16(dnsTypeTXT), uint32(120), []byte("\x03x=1\x00")).Return(nil).Once()
+
+	assert.NoError(t, setAvahiServiceTTL(eg, 2, "a.b c", shipPairingZeroConfServiceType, [][]byte{[]byte("x=1"), {}}))
 }
 
 // avahi reports a service instance per interface and protocol, removing one
@@ -568,6 +589,7 @@ func (l *reconnectHookLogger) Debugf(format string, args ...interface{}) {
 func (a *AvahiSuite) Test_Avahi_ReconnectKeepsInstanceIDs() {
 	someError := errors.New("some error")
 	newEntryGroupMock := mocks.NewEntryGroupInterface(a.T())
+	expectAvahiTTLRecords(newEntryGroupMock)
 
 	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil).Times(3)
 	a.entryGroupMock.EXPECT().AddService(mock.Anything, mock.Anything, mock.Anything, mock.Anything, shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything).Return(nil).Times(3)

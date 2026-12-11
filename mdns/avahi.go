@@ -590,6 +590,11 @@ func (a *AvahiProvider) newEntryGroup(instanceID, serviceType, serviceName strin
 			a.avServer.EntryGroupFree(entryGroup)
 			return nil, fmt.Errorf("failed to add %s service: %w", serviceType, err)
 		}
+
+		if err := setAvahiServiceTTL(entryGroup, iface, serviceName, serviceType, btxt); err != nil {
+			a.avServer.EntryGroupFree(entryGroup)
+			return nil, fmt.Errorf("failed to set %s record TTL: %w", serviceType, err)
+		}
 	}
 
 	// Commit the EntryGroup
@@ -620,7 +625,8 @@ func (a *AvahiProvider) updateServiceTxt(instanceID string, txt []string) error 
 	}
 
 	for _, iface := range a.getIfaceIndexes() {
-		if err := entryGroup.UpdateServiceTxt(iface, avahi.ProtoUnspec, 0, instance.ServiceName, instance.ServiceType, shipZeroConfDomain, btxt); err != nil {
+		// not UpdateServiceTxt: avahi would publish the new TXT record with its 4500 s default TTL
+		if err := setAvahiServiceTxt(entryGroup, iface, instance.ServiceName, avahiTypeLabels(instance.ServiceType), btxt); err != nil {
 			return fmt.Errorf("failed to update %s TXT record: %w", instance.ServiceType, err)
 		}
 	}
@@ -656,4 +662,77 @@ func (a *AvahiProvider) UnannounceService(instanceID string) error {
 	delete(a.serviceInstances, instanceID)
 
 	return nil
+}
+
+// SHIP Pairing Service 5.3: the mDNS TTL SHOULD be 120 s. AddService has no TTL argument, so avahi
+// publishes the SRV record with 120 s but the PTR and TXT records with AVAHI_DEFAULT_TTL (4500 s).
+// These are overwritten in place with AddRecord(PublishUpdate), which replaces the existing entry of
+// the same group instead of adding a second one.
+const (
+	avahiRecordTTL = 120
+	dnsClassIN     = 1
+	dnsTypePTR     = 12
+	dnsTypeTXT     = 16
+)
+
+// setAvahiServiceTTL republishes the PTR, service enumeration PTR and TXT records created by AddService with avahiRecordTTL
+func setAvahiServiceTTL(eg avahi.EntryGroupInterface, iface int32, name, serviceType string, txt [][]byte) error {
+	typeLabels := avahiTypeLabels(serviceType)
+	enumLabels := append([]string{"_services", "_dns-sd", "_udp"}, avahiTypeLabels("")...)
+
+	// same flags (none) as avahi's own PTR records
+	if err := eg.AddRecord(iface, avahi.ProtoUnspec, avahi.PublishUpdate, strings.Join(typeLabels, "."), dnsClassIN, dnsTypePTR, avahiRecordTTL, dnsWireName(append([]string{name}, typeLabels...))); err != nil {
+		return err
+	}
+	if err := eg.AddRecord(iface, avahi.ProtoUnspec, avahi.PublishUpdate, strings.Join(enumLabels, "."), dnsClassIN, dnsTypePTR, avahiRecordTTL, dnsWireName(typeLabels)); err != nil {
+		return err
+	}
+
+	return setAvahiServiceTxt(eg, iface, name, typeLabels, txt)
+}
+
+// setAvahiServiceTxt replaces the TXT record of a service with the same flags avahi's UpdateServiceTxt uses, but with avahiRecordTTL
+func setAvahiServiceTxt(eg avahi.EntryGroupInterface, iface int32, name string, typeLabels []string, txt [][]byte) error {
+	var rdata []byte
+	if len(txt) == 0 {
+		rdata = []byte{0} // RFC 6763 6.1 empty TXT record; avahi rejects empty rdata
+	}
+	for _, t := range txt {
+		t = t[:min(len(t), 255)] // avahi truncates TXT strings the same way
+		rdata = append(append(rdata, byte(len(t))), t...)
+	}
+
+	recordName := avahiEscapeLabel(name) + "." + strings.Join(typeLabels, ".")
+	return eg.AddRecord(iface, avahi.ProtoUnspec, avahi.PublishUnique|avahi.PublishUpdate, recordName, dnsClassIN, dnsTypeTXT, avahiRecordTTL, rdata)
+}
+
+// avahiTypeLabels returns the DNS labels of serviceType in shipZeroConfDomain
+func avahiTypeLabels(serviceType string) []string {
+	return strings.FieldsFunc(serviceType+"."+shipZeroConfDomain, func(r rune) bool { return r == '.' })
+}
+
+// dnsWireName encodes labels as an uncompressed DNS name (RFC 1035 3.1)
+func dnsWireName(labels []string) []byte {
+	var b []byte
+	for _, l := range labels {
+		b = append(append(b, byte(len(l))), l...)
+	}
+	return append(b, 0)
+}
+
+// avahiEscapeLabel mirrors avahi_escape_label so the record name matches the one AddService built
+func avahiEscapeLabel(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		switch {
+		case c == '.' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "\\%03d", c)
+		}
+	}
+	return b.String()
 }
