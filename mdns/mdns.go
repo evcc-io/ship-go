@@ -506,7 +506,7 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	}
 
 	// Capture the live instance so it can be released after the new one is up.
-	oldInstanceID := m.instanceID
+	oldInstanceID := m.announcedInstanceID()
 
 	// Re-resolve interfaces (will pick up newly available ones)
 	ifaces, ifaceIndexes, err := m.resolveInterfaces()
@@ -550,7 +550,7 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	// Create-then-swap: the new instance is live, release the stale one. Without
 	// this the provider-side object (an avahi EntryGroup) is leaked on every
 	// interface change until the daemon's per-client object limit is hit.
-	if oldInstanceID != "" && oldInstanceID != m.instanceID {
+	if oldInstanceID != "" && oldInstanceID != m.announcedInstanceID() {
 		_ = m.mdnsProvider.UnannounceService(oldInstanceID)
 	}
 
@@ -586,6 +586,11 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	} else {
 		logging.Log().Info("mdns: successfully re-announced pairing with new interfaces")
 	}
+}
+
+// mdnsProviderTxtUpdater is implemented by providers that change a TXT record in place
+type mdnsProviderTxtUpdater interface {
+	updateServiceTxt(instanceID string, txt []string) error
 }
 
 // mdnsProviderInterfaceUpdater is implemented by providers that support
@@ -721,6 +726,37 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 		return fmt.Errorf("cannot announce mDNS entry: identifier exceeds 63 bytes: %s", m.identifier)
 	}
 
+	txt := m.shipTxt()
+
+	// each TXT string is prefixed by its length byte
+	var txtLen int
+	for _, s := range txt {
+		txtLen += 1 + len(s)
+	}
+	if txtLen > 400 {
+		return fmt.Errorf("cannot announce mDNS entry: TXT record exceeds 400 bytes: %d", txtLen)
+	}
+
+	logging.Log().Debug("mdns: announce")
+
+	serviceName := m.serviceName
+
+	instanceID, err := m.mdnsProvider.AnnounceService(shipZeroConfServiceType, serviceName, m.port, txt)
+	if err != nil {
+		logging.Log().Debug("mdns: failure announcing service", err)
+		return err
+	}
+
+	m.muxAnnounced.Lock()
+	m.instanceID = instanceID
+	m.isAnnounced = true
+	m.muxAnnounced.Unlock()
+
+	return nil
+}
+
+// shipTxt returns the TXT record of the _ship._tcp service
+func (m *MdnsManager) shipTxt() []string {
 	serviceIdentifier := m.identifier
 
 	txt := []string{ // SHIP 7.3.2
@@ -744,29 +780,7 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 		txt = append(txt, "cat="+categories)
 	}
 
-	// each TXT string is prefixed by its length byte
-	var txtLen int
-	for _, s := range txt {
-		txtLen += 1 + len(s)
-	}
-	if txtLen > 400 {
-		return fmt.Errorf("cannot announce mDNS entry: TXT record exceeds 400 bytes: %d", txtLen)
-	}
-
-	logging.Log().Debug("mdns: announce")
-
-	serviceName := m.serviceName
-
-	instanceID, err := m.mdnsProvider.AnnounceService(shipZeroConfServiceType, serviceName, m.port, txt)
-	if err != nil {
-		logging.Log().Debug("mdns: failure announcing service", err)
-		return err
-	}
-	m.instanceID = instanceID
-
-	m.setIsServiceAnnounce(true)
-
-	return nil
+	return txt
 }
 
 // Stop the mDNS announcement on the network
@@ -780,7 +794,7 @@ func (m *MdnsManager) UnannounceMdnsEntry() {
 	}
 
 	logging.Log().Debug("mdns: stop announcement")
-	if err := m.mdnsProvider.UnannounceService(m.instanceID); err != nil {
+	if err := m.mdnsProvider.UnannounceService(m.announcedInstanceID()); err != nil {
 		logging.Log().Debug("mdns: stop announcement failed: %v", err.Error())
 		return
 	}
@@ -793,6 +807,13 @@ func (m *MdnsManager) isServiceAnnounced() bool {
 	defer m.muxAnnounced.Unlock()
 
 	return m.isAnnounced
+}
+
+func (m *MdnsManager) announcedInstanceID() string {
+	m.muxAnnounced.Lock()
+	defer m.muxAnnounced.Unlock()
+
+	return m.instanceID
 }
 
 func (m *MdnsManager) setIsServiceAnnounce(value bool) {
@@ -812,15 +833,25 @@ func (m *MdnsManager) SetAutoAccept(accept bool) {
 	// Create-then-swap: announce a new instance with the updated TXT record
 	// before tearing down the old one. Mirrors reannounceWithNewInterfaces and
 	// avoids goodbye packets that disrupt remote devices (see dev PR #76).
-	oldInstanceID := m.instanceID
+	// avahi refuses a second entry with the same name, so it changes the TXT record in place
+	if updater, ok := m.mdnsProvider.(mdnsProviderTxtUpdater); ok {
+		if err := updater.updateServiceTxt(m.announcedInstanceID(), m.shipTxt()); err != nil {
+			logging.Log().Debug("mdns: changing mdns entry failed", err)
+		}
+		return
+	}
+
+	oldInstanceID := m.announcedInstanceID()
 	m.setIsServiceAnnounce(false) // bypass AnnounceMdnsEntry's already-announced early-return
 
 	if err := m.AnnounceMdnsEntry(); err != nil {
 		logging.Log().Debug("mdns: changing mdns entry failed", err)
+		// the previous announcement is still live
+		m.setIsServiceAnnounce(true)
 		return
 	}
 
-	if oldInstanceID != "" && oldInstanceID != m.instanceID {
+	if oldInstanceID != "" && oldInstanceID != m.announcedInstanceID() {
 		_ = m.mdnsProvider.UnannounceService(oldInstanceID)
 	}
 }
