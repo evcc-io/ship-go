@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/evcc-io/ship-go/api"
@@ -65,7 +66,11 @@ type Hub struct {
 	hubReader api.HubReaderInterface
 
 	// if this service shall auto accept pairing requests
-	autoaccept bool
+	autoaccept atomic.Bool
+	// guards autoAcceptTimer and orders auto accept changes
+	muxAutoAccept    sync.Mutex
+	autoAcceptTimer  *time.Timer
+	autoAcceptWindow time.Duration
 
 	// The list of known remote services
 	remoteServices []*api.ServiceDetails
@@ -170,6 +175,7 @@ func NewHub(hubReader api.HubReaderInterface,
 		activeAnnouncements:         make(map[string]announcementState),
 		addCuReplacementTracker:     NewAddCuReplacementTracker(),
 		announcementLifetimeTracker: NewAnnouncementLifetimeTracker(pairingAnnouncementLifetimeTimeout),
+		autoAcceptWindow:            2 * time.Minute, // SHIP 12.3.1.1 maximum
 	}
 
 	// Validate and create pairing service if configuration provided
