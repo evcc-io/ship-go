@@ -2,9 +2,11 @@ package ship
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/mocks"
 	"github.com/evcc-io/ship-go/model"
 	"github.com/stretchr/testify/assert"
@@ -122,4 +124,37 @@ func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage() {
 	assert.NotNil(s.T(), msg)
 
 	s.sut.handleShipMessage(false, msg)
+}
+
+// The websocket close reason must not carry the error text: it can hold peer data and exceed 123 bytes
+func (s *ConnectionHandshakeSuite) Test_EndHandshakeWithError_CloseReason() {
+	var reason string
+	s.wsDataWriter.ExpectedCalls = nil
+	s.wsDataWriter.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Run(func(_ int, r string) { reason = r }).Return()
+
+	s.sut.endHandshakeWithError(errors.New(strings.Repeat("x", 5000)))
+
+	assert.Equal(s.T(), "handshake error", reason)
+}
+
+// A peer close goes through CloseConnection: the handshake timer is stopped and the close reported once
+func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage_ClosesOnce() {
+	var closed int
+	s.infoProvider.ExpectedCalls = nil
+	s.infoProvider.EXPECT().HandleShipHandshakeStateUpdate(mock.Anything, mock.Anything).Return().Maybe()
+	s.infoProvider.EXPECT().HandleConnectionClosed(mock.Anything, mock.Anything).Run(func(_ api.ShipConnectionInterface, _ bool) { closed++ }).Return().Maybe()
+
+	s.sut.smeState = model.SmeAccessMethodsRequest
+	s.sut.setHandshakeTimer(timeoutTimerTypeWaitForReady, time.Hour)
+
+	msg, err := s.sut.shipMessage(model.MsgTypeEnd, model.ConnectionClose{
+		ConnectionClose: model.ConnectionCloseType{Phase: model.ConnectionClosePhaseTypeConfirm},
+	})
+	assert.Nil(s.T(), err)
+	s.sut.handleShipMessage(false, msg)
+
+	assert.False(s.T(), s.sut.getHandshakeTimerRunning())
+
+	s.sut.CloseConnection(false, 0, "")
+	assert.Equal(s.T(), 1, closed)
 }

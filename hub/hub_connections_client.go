@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/evcc-io/ship-go/api"
@@ -113,15 +114,26 @@ func (h *Hub) createWebSocketDialer(state *dialState, remoteService *api.Service
 		Subprotocols: []string{api.ShipWebsocketSubProtocol},
 	}
 
-	if state != nil {
-		dialer.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			state.adopt(conn)
-			return conn, nil
+	// The TLS handshake runs here so that the connection can be wrapped (SHIP 9.2).
+	dialer.NetDialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
 		}
+		if state != nil {
+			state.adopt(conn)
+		}
+
+		config := dialer.TLSClientConfig.Clone()
+		if config.ServerName == "" {
+			config.ServerName, _, _ = net.SplitHostPort(addr)
+		}
+		tlsConn := tls.Client(conn, config)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return &recordLimitConn{tlsConn}, nil
 	}
 
 	return dialer
@@ -180,8 +192,10 @@ func validateRemoteCertificate(remoteCerts []*x509.Certificate, expectedSKI, exp
 
 // establishWebSocketConnection creates and establishes a WebSocket connection
 // This is a focused function that handles the connection establishment details
-func (h *Hub) establishWebSocketConnection(host, port, path string, state *dialState, remoteService *api.ServiceDetails) (*websocket.Conn, error) {
+func (h *Hub) establishWebSocketConnection(serverName, host, port, path string, state *dialState, remoteService *api.ServiceDetails) (*websocket.Conn, error) {
 	dialer := h.createWebSocketDialer(state, remoteService)
+	// SHIP 9.4 / 10.1: SNI carries the mDNS host name without the trailing dot, also when dialling an IP
+	dialer.TLSClientConfig.ServerName = strings.TrimSuffix(serverName, ".")
 
 	hostPort := net.JoinHostPort(host, port)
 	address := fmt.Sprintf("wss://%s%s", hostPort, path)
@@ -218,10 +232,11 @@ func (h *Hub) createShipConnection(conn *websocket.Conn, remoteService *api.Serv
 	h.startShipConnection(conn, remoteService, ship.ShipRoleClient)
 }
 
-// connectFoundService establishes a connection to another EEBUS service
+// connectFoundService establishes a connection to another EEBUS service.
+// serverName is the mDNS host name sent as SNI; if empty, host is used.
 //
 // returns error contains a reason for failing the connection or nil if no further tries should be processed
-func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, host, port, path string) error {
+func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, serverName, host, port, path string) error {
 	// Atomically skip if this SKI is already connected or a concurrent outgoing
 	// dial is already in flight. registerConnection only marks the SKI connected
 	// after the websocket dial and SHIP handshake, so without an in-flight guard
@@ -259,7 +274,7 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, host, port,
 	logging.Log().Debugf("initiating connection to %s at %s:%s%s", remoteService.SKI(), host, port, path)
 
 	// Establish WebSocket connection
-	conn, err := h.establishWebSocketConnection(host, port, path, state, remoteService)
+	conn, err := h.establishWebSocketConnection(serverName, host, port, path, state, remoteService)
 	if err != nil {
 		// SHIP 12.2.2: an incoming connection took this attempt over while it was in
 		// flight. Not a failure - no retry, no backoff - as long as that connection
@@ -271,8 +286,7 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, host, port,
 	}
 
 	// Already validated during the TLS handshake; this also yields the remote identifiers used below
-	tlsConn := conn.UnderlyingConn().(*tls.Conn)
-	remoteCerts := tlsConn.ConnectionState().PeerCertificates
+	remoteCerts := conn.UnderlyingConn().(*recordLimitConn).ConnectionState().PeerCertificates
 	validationResult := validateRemoteCertificate(remoteCerts, remoteService.SKI(), remoteService.Fingerprint())
 	if !validationResult.Valid {
 		errorString := fmt.Sprintf("certificate validation failed for %s: %s", remoteService.SKI(), validationResult.Error)
@@ -361,7 +375,7 @@ func (h *Hub) tryConnectionViaHost(remoteService *api.ServiceDetails, entry *api
 	}
 
 	logging.Log().Debugf("trying to connect to %s at %s", remoteService.SKI(), entry.Host)
-	if err := h.connectFoundService(remoteService, entry.Host, strconv.Itoa(entry.Port), entry.Path); err != nil {
+	if err := h.connectFoundService(remoteService, entry.Host, entry.Host, strconv.Itoa(entry.Port), entry.Path); err != nil {
 		logConnectionError(err, fmt.Sprintf("connection to %s at %s failed:", remoteService.SKI(), entry.Host))
 		return false
 	}
@@ -378,7 +392,7 @@ func (h *Hub) tryConnectionViaAddresses(remoteService *api.ServiceDetails, entry
 	for _, address := range entry.Addresses {
 		logging.Log().Debugf("trying to connect to %s at %s", remoteService.SKI(), address)
 		addressValue := address.String()
-		if err := h.connectFoundService(remoteService, addressValue, strconv.Itoa(entry.Port), entry.Path); err != nil {
+		if err := h.connectFoundService(remoteService, entry.Host, addressValue, strconv.Itoa(entry.Port), entry.Path); err != nil {
 			logConnectionError(err, fmt.Sprintf("connection to %s at %s failed:", remoteService.SKI(), addressValue))
 		} else {
 			return true
