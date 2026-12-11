@@ -578,7 +578,7 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 	// request — independent of whether the SHIP ID is the same (legitimate
 	// cert rotation under a stable SHIP ID per SHIP §12.2.1) or different
 	// (operator replaced the device).
-	var replacedService *api.ServiceDetails = h.GetTrustedAddCuDevice()
+	replacedService := h.GetTrustedAddCuDevice()
 
 	if replacedService != nil && replacedService.ShipID() != "" && replacedService.Fingerprint() != remoteFingerprint {
 		if h.addCuReplacementTracker.IsInReplacementWindow() {

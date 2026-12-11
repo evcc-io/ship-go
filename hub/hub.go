@@ -952,7 +952,7 @@ func (h *Hub) ServiceForIdentifierFull(ski, fingerprint, shipID string) *api.Ser
 		skiMatch := (ski != "" && sSKI == ski)
 		fpMatch := (fpUpper != "" && sFP == fpUpper)
 		shipMatch := (shipID != "" && sShip == shipID)
-		if !(skiMatch || fpMatch || shipMatch) {
+		if !skiMatch && !fpMatch && !shipMatch {
 			continue
 		}
 

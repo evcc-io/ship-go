@@ -621,11 +621,6 @@ func (s *IssuesSuite) Test_SetAutoAcceptUsesCreateThenSwap() {
 		"new AnnounceService must run before UnannounceService(old) — create-then-swap avoids goodbye gap")
 }
 
-// Helper: verify avahi.InterfaceUnspec is what we expect
-func init() {
-	_ = avahi.InterfaceUnspec // ensure import is used
-}
-
 // ---------------------------------------------------------------------
 // Avahi deadlock (#78).
 //

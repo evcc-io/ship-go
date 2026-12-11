@@ -441,13 +441,6 @@ func (tt *testTool) closeAllButMostRecent() {
 	}
 }
 
-// liveConnections returns how many connections the peer still holds.
-func (tt *testTool) liveConnections() int {
-	tt.mux.Lock()
-	defer tt.mux.Unlock()
-	return len(tt.conns)
-}
-
 // serveInbound handles connection A — the DUT dialing the peer.
 func (tt *testTool) serveInbound(w http.ResponseWriter, r *http.Request) {
 	tt.log.emit(evATLSDone, "")
@@ -579,7 +572,8 @@ func isHelloMessage(msg []byte) bool {
 }
 
 func closeDetail(err error) string {
-	if closeErr, ok := err.(*websocket.CloseError); ok {
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
 		return fmt.Sprintf("code=%d text=%q", closeErr.Code, closeErr.Text)
 	}
 	return err.Error()
