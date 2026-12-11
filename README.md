@@ -13,23 +13,6 @@ Basic understanding of the EEBUS concepts SHIP and SPINE to use this library is 
 
 This repository was started as part of the [eebus-go](https://github.com/evcc-io/eebus-go) before it was moved into its own repository and this separate go package.
 
-## Important API Changes
-
-**Breaking Changes in v0.8.0:**
-
-1. **Hub Constructor:** The `hub.NewHub()` function now requires 7 parameters instead of 6. The new 7th parameter is `ringBufferPersistence` for SHIP Pairing Service replay protection:
-   - For pairing modes `Listener` and `Both`: **Must** provide a `RingBufferPersistence` implementation for storage operations
-   - For pairing modes `Announcer` and `Off`: Pass `nil`
-   - The library handles ALL ring buffer algorithm logic - applications only handle storage
-
-2. **Interface Changes:** All callback interfaces now use `ServiceIdentity` instead of `*ServiceDetails`:
-   - `HubReaderInterface` methods receive `ServiceIdentity` parameters
-   - `PairingServiceReaderInterface` methods receive `ServiceIdentity` parameters
-   - Hub management methods like `RegisterRemoteService()` take `ServiceIdentity` parameters
-   - `ServiceIdentity` is a simple value type, thread-safe without requiring `Copy()` calls
-
-- See [Integration Examples](#ship-pairing-service-integration) for implementation details
-
 ## Overview
 
 Includes:
