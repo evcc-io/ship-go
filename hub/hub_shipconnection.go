@@ -56,7 +56,10 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 	h.hubReader.RemoteServiceDisconnected(disconnectedIdentity)
 
 	// Cancel any announcement lifetime timer for this device for devZ
-	if h.pairingService != nil && h.pairingConfig != nil && (h.pairingConfig.Mode == api.PairingModeAnnouncer || h.pairingConfig.Mode == api.PairingModeBoth) {
+	h.muxPairing.RLock()
+	pairingService, pairingConfig := h.pairingService, h.pairingConfig
+	h.muxPairing.RUnlock()
+	if pairingService != nil && pairingConfig != nil && (pairingConfig.Mode == api.PairingModeAnnouncer || pairingConfig.Mode == api.PairingModeBoth) {
 		if remoteService.ShipID() != "" {
 			h.announcementLifetimeTracker.CancelLifetimeTimer(remoteService.ShipID())
 		}
@@ -130,11 +133,16 @@ func (h *Hub) HandleShipHandshakeStateUpdate(ski string, state model.ShipState) 
 
 	pairingDetail := api.NewConnectionStateDetail(pairingState, state.Error)
 
+	// compare-and-set under muxReg: double connections to one SKI update the same service concurrently
+	h.muxReg.Lock()
 	existingDetails := service.ConnectionStateDetail()
-	existingState := existingDetails.State()
-	if existingState != pairingState || !errors.Is(existingDetails.Error(), state.Error) {
+	changed := existingDetails.State() != pairingState || !errors.Is(existingDetails.Error(), state.Error)
+	if changed {
 		service.SetConnectionStateDetail(pairingDetail)
+	}
+	h.muxReg.Unlock()
 
+	if changed {
 		if pairingState == api.ConnectionStateCompleted {
 			connectedIdentity := service.ToServiceIdentity()
 			h.hubReader.RemoteServiceConnected(connectedIdentity)
