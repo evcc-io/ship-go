@@ -146,8 +146,8 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 	// Registering expresses fresh connection intent, so drop an accumulated
 	// retry backoff: the delay ranges grow to 10-20s and would otherwise defer
 	// the attempt far beyond what a caller waiting for the connection expects.
-	h.cancelConnectionDelayTimer(identity.SKI)
-	h.removeConnectionAttemptCounter(identity.SKI)
+	h.cancelConnectionDelayTimer(service.SKI())
+	h.removeConnectionAttemptCounter(service.SKI())
 
 	// Pairing spec §4.3: registering trust in an addCu device expresses the
 	// pairing intent, so processing of addCu-requests must deactivate now —
@@ -186,7 +186,13 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 
 // Remove pairing using ServiceIdentity
 func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
+	ski := util.NormalizeSKI(identity.SKI)
+	var existingC api.ShipConnectionInterface
 	if service := h.serviceFor(identity); service != nil {
+		// Resolve before removing the entry: an identity without SKI only
+		// reaches its SKI and connection through the stored service.
+		ski = service.SKI()
+		existingC = h.connectionForService(service)
 		// The stored entry carries the authoritative pairing type — the
 		// caller-supplied identity may have been built from the SKI alone.
 		isAddCu := service.PairingType() == api.PairingTypeAddCu
@@ -195,6 +201,9 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		h.hubReader.ServicePairingDetailUpdate(identity, service.ConnectionStateDetail())
 		h.removeServiceEntry(service)
+		// Pairing spec §4.2: untrusting devA deletes its shippairing instance
+		// immediately; the only error is that none is announced.
+		_ = h.StopAnnouncementTo(shipID)
 		if isAddCu {
 			// Pairing spec §4.3 item 2.b / §10.4 *3: user removal of the
 			// trusted addCu device reactivates processing of addCu-requests
@@ -205,13 +214,16 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 		}
 	}
 
-	h.cancelConnectionDelayTimer(identity.SKI)
-	h.removeConnectionAttemptCounter(identity.SKI)
+	h.cancelConnectionDelayTimer(ski)
+	h.removeConnectionAttemptCounter(ski)
 
-	// Convert ServiceIdentity to ServiceDetails for service-based lookup
-	serviceForLookup, _ := identity.ToServiceDetails()
-	if existingC := h.connectionForService(serviceForLookup); existingC != nil {
-		existingC.CloseConnection(true, 4500, "User close")
+	if existingC == nil {
+		// Convert ServiceIdentity to ServiceDetails for service-based lookup
+		serviceForLookup, _ := identity.ToServiceDetails()
+		existingC = h.connectionForService(serviceForLookup)
+	}
+	if existingC != nil {
+		existingC.CloseConnection(true, 4500, string(model.ConnectionCloseReasonTypeRemovedconnection))
 	}
 }
 
