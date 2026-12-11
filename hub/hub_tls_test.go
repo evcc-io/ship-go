@@ -83,7 +83,7 @@ func TestTLSRecordsWithin1024Bytes(t *testing.T) {
 		var conn *websocket.Conn
 		var err error
 		require.Eventually(t, func() bool {
-			conn, err = client.establishWebSocketConnection("127.0.0.1", strconv.Itoa(server.port), "/ship/", nil, service)
+			conn, err = client.establishWebSocketConnection("127.0.0.1", "127.0.0.1", strconv.Itoa(server.port), "/ship/", nil, service)
 			return err == nil
 		}, 2*time.Second, 10*time.Millisecond)
 		defer conn.Close()
@@ -130,7 +130,7 @@ func testTLSRecordSize(t *testing.T, suite uint16) {
 	require.NoError(t, err)
 
 	hub := newSecTestHub(t)
-	conn, err := hub.establishWebSocketConnection(host, port, "/ship/", nil, newRemoteService(t, serverSKI, "", ""))
+	conn, err := hub.establishWebSocketConnection(host, host, port, "/ship/", nil, newRemoteService(t, serverSKI, "", ""))
 	require.NoError(t, err)
 	defer conn.Close()
 
