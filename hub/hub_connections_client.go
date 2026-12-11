@@ -342,7 +342,7 @@ func (h *Hub) shouldAttemptConnection(remoteService *api.ServiceDetails) bool {
 		return false
 	}
 
-	return h.IsRemoteServiceForSKIPaired(remoteService.SKI())
+	return service.Trusted()
 }
 
 // tryConnectionViaHost attempts connection using hostname
