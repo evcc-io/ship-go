@@ -2,6 +2,7 @@ package ship
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,17 @@ func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage() {
 	assert.NotNil(s.T(), msg)
 
 	s.sut.handleShipMessage(false, msg)
+}
+
+// The websocket close reason must not carry the error text: it can hold peer data and exceed 123 bytes
+func (s *ConnectionHandshakeSuite) Test_EndHandshakeWithError_CloseReason() {
+	var reason string
+	s.wsDataWriter.ExpectedCalls = nil
+	s.wsDataWriter.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Run(func(_ int, r string) { reason = r }).Return()
+
+	s.sut.endHandshakeWithError(errors.New(strings.Repeat("x", 5000)))
+
+	assert.Equal(s.T(), "handshake error", reason)
 }
 
 // A peer close goes through CloseConnection: the handshake timer is stopped and the close reported once
