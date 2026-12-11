@@ -3,6 +3,7 @@ package mdns
 import (
 	"errors"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -511,4 +512,23 @@ func (a *AvahiSuite) Test_Avahi_ShutdownDuringReconnect() {
 	a.sut.mux.Lock()
 	assert.True(a.T(), a.sut.manualShutdown)
 	a.sut.mux.Unlock()
+}
+
+func (a *AvahiSuite) Test_SetAutoAcceptUpdatesTxtInPlace() {
+	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil).Once()
+	a.entryGroupMock.EXPECT().AddService(mock.Anything, mock.Anything, mock.Anything, "serviceName", shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything).Return(nil).Once()
+	a.entryGroupMock.EXPECT().Commit().Return(nil).Once()
+	// avahi rejects a second entry with the same name, the TXT record must change in place
+	a.entryGroupMock.EXPECT().UpdateServiceTxt(int32(1), mock.Anything, uint32(0), "serviceName", shipZeroConfServiceType, shipZeroConfDomain,
+		mock.MatchedBy(func(txt [][]byte) bool {
+			return slices.ContainsFunc(txt, func(t []byte) bool { return string(t) == "register=true" })
+		})).Return(nil).Once()
+
+	mgr := NewMDNS("test", "brand", "model", "EnergyManagementSystem", "12345", nil, "shipid", "serviceName", 4729, nil, MdnsProviderSelectionAll)
+	mgr.mdnsProvider = a.sut
+	assert.Nil(a.T(), mgr.AnnounceMdnsEntry())
+
+	mgr.SetAutoAccept(true)
+	assert.True(a.T(), mgr.isServiceAnnounced())
+	assert.Contains(a.T(), a.sut.instanceStates[mgr.announcedInstanceID()].Txt, "register=true")
 }
