@@ -422,7 +422,7 @@ Propose clarifications for:
 **Status**: Comprehensive documentation implemented (2025-07-09)
 
 **Completed deliverables**:
-1. ✅ **Security Model document** - [SECURITY.md](../../SECURITY.md) with InsecureSkipVerify explanation
+1. ✅ **Security Model document** - InsecureSkipVerify explanation (since removed)
 2. ✅ **Interoperability Guide** - [docs/SPEC_COMPLIANCE.md](../../docs/SPEC_COMPLIANCE.md) with 95% compliance analysis
 3. ✅ **Implementation choices documented** - [docs/SPEC_COMPLIANCE.md](../../docs/SPEC_COMPLIANCE.md) with deviation rationale
 4. ✅ **Getting Started Guide** - [docs/GETTING_STARTED.md](../../docs/GETTING_STARTED.md) with 10-minute quickstart

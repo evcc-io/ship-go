@@ -124,7 +124,7 @@ x509Cert, _ := x509.ParseCertificate(certificate.Certificate[0])
 ski, _ := cert.SkiFromCertificate(x509Cert)
 ```
 
-**Important**: In production, save and reuse certificates! See [SECURITY.md](../SECURITY.md).
+**Important**: In production, save and reuse certificates!
 
 ### Service Discovery Setup
 
@@ -330,7 +330,6 @@ func (h *MyHubReader) RemoteSKIDisconnected(ski string) {
 ## Learning Resources
 
 - [Examples Directory](../examples/) - Working code samples
-- [SECURITY.md](../SECURITY.md) - Security model and best practices
 - [API Reference](https://pkg.go.dev/github.com/enbility/ship-go) - Complete API documentation
 - [SHIP Specification](https://www.eebus.org/media-downloads/) - Official protocol documentation
 - [EEBUS Architecture](https://www.eebus.org) - Overview of smart energy ecosystem
@@ -340,6 +339,5 @@ func (h *MyHubReader) RemoteSKIDisconnected(ski string) {
 - Check [troubleshooting guide](TROUBLESHOOTING.md) for common issues
 - Review [error handling](ERROR_HANDLING.md) patterns
 - Search existing [GitHub issues](https://github.com/enbility/ship-go/issues)
-- For security issues, see [SECURITY.md](../SECURITY.md) for reporting guidelines
 
 Welcome to the SHIP protocol ecosystem! 🚀

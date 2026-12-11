@@ -1,34 +1,17 @@
 # ship-go
 
-[![Build Status](https://github.com/enbility/ship-go/actions/workflows/default.yml/badge.svg?branch=dev)](https://github.com/enbility/ship-go/actions/workflows/default.yml/badge.svg?branch=dev)
-[![GoDoc](https://img.shields.io/badge/godoc-reference-5272B4)](https://godoc.org/github.com/enbility/ship-go)
-[![Coverage Status](https://coveralls.io/repos/github/enbility/ship-go/badge.svg?branch=dev)](https://coveralls.io/github/enbility/ship-go?branch=dev)
-[![Go report](https://goreportcard.com/badge/github.com/enbility/ship-go)](https://goreportcard.com/report/github.com/enbility/ship-go)
-[![CodeFactor](https://www.codefactor.io/repository/github/enbility/ship-go/badge)](https://www.codefactor.io/repository/github/enbility/ship-go)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/enbility/ship-go)
+[![Go Reference](https://pkg.go.dev/badge/github.com/evcc-io/ship-go.svg)](https://pkg.go.dev/github.com/evcc-io/ship-go)
+
+> [!NOTE]
+> This is the [evcc-io](https://github.com/evcc-io) fork of [enbility/ship-go](https://github.com/enbility/ship-go). It is meant as a permanent replacement for the enbility library and is maintained by evcc-io for quicker development, bug fixes and more features. Use `go get github.com/evcc-io/ship-go` to add it to your project.
+>
+> Many thanks to [enbility](https://github.com/enbility) for creating the original library.
 
 This library provides an implementation of SHIP 1.0.1 in [go](https://golang.org), which is part of the [EEBUS](https://eebus.org) specification.
 
 Basic understanding of the EEBUS concepts SHIP and SPINE to use this library is required. Please check the corresponding specifications on the [EEBUS downloads website](https://www.eebus.org/media-downloads/).
 
-This repository was started as part of the [eebus-go](https://github.com/enbility/eebus-go) before it was moved into its own repository and this separate go package.
-
-## Important API Changes
-
-**Breaking Changes in v0.8.0:**
-
-1. **Hub Constructor:** The `hub.NewHub()` function now requires 7 parameters instead of 6. The new 7th parameter is `ringBufferPersistence` for SHIP Pairing Service replay protection:
-   - For pairing modes `Listener` and `Both`: **Must** provide a `RingBufferPersistence` implementation for storage operations
-   - For pairing modes `Announcer` and `Off`: Pass `nil`
-   - The library handles ALL ring buffer algorithm logic - applications only handle storage
-
-2. **Interface Changes:** All callback interfaces now use `ServiceIdentity` instead of `*ServiceDetails`:
-   - `HubReaderInterface` methods receive `ServiceIdentity` parameters
-   - `PairingServiceReaderInterface` methods receive `ServiceIdentity` parameters
-   - Hub management methods like `RegisterRemoteService()` take `ServiceIdentity` parameters
-   - `ServiceIdentity` is a simple value type, thread-safe without requiring `Copy()` calls
-
-- See [Integration Examples](#ship-pairing-service-integration) for implementation details
+This repository was started as part of the [eebus-go](https://github.com/evcc-io/eebus-go) before it was moved into its own repository and this separate go package.
 
 ## Overview
 
@@ -44,13 +27,12 @@ Includes:
       * HMAC-based authentication
       * QR code support
 - SHIP handshake
-- Logging which is also used by [spine-go](https://github.com/enbility/spine-go) and [eebus-go](https://github.com/enbility/eebus-go)
+- Logging which is also used by [spine-go](https://github.com/evcc-io/spine-go) and [eebus-go](https://github.com/evcc-io/eebus-go)
 
 ## Documentation
 
 ### Getting Started
 - **[Getting Started Guide](docs/GETTING_STARTED.md)** - Complete guide to integrating ship-go (🚀 10 minute quickstart)
-- **[Security Model](SECURITY.md)** - Why `InsecureSkipVerify: true` is correct and secure
 - **[Working Examples](examples/)** - 5 complete examples from quickstart to production
 - **[Error Handling](docs/ERROR_HANDLING.md)** - Common errors and solutions
 
@@ -440,4 +422,3 @@ For complete details, see [Specification Compliance](docs/SPEC_COMPLIANCE.md) (9
 **Security Model:**
 - Uses self-signed certificates with SKI-based device identification
 - `InsecureSkipVerify: true` is **correct and secure** per SHIP specification
-- See [Security Model](SECURITY.md) for detailed explanation
