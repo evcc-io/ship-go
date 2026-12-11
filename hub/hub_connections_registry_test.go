@@ -373,6 +373,25 @@ func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_AddCuTimerS
 	// The timer logic is complex to test without access to private timer state
 }
 
+func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_CancelsLifetimeTimerInListenerMode() {
+	// Pairing spec §4.2 *1: an interrupted connection restarts the 15 minutes,
+	// also when the hub announces while configured as listener.
+	pairingService := mocks.NewShipPairingServiceInterface(s.T())
+	pairingService.EXPECT().Shutdown().Return().Maybe()
+	s.hub.pairingService = pairingService
+	s.hub.pairingConfig = &api.PairingConfig{Mode: api.PairingModeListener}
+
+	service, _ := api.NewServiceDetails(s.testSKI, "", s.testShipID)
+	service.SetTrusted(true)
+	require.True(s.T(), s.hub.addService(service))
+	s.hub.registerConnection(s.mockConnection)
+	s.hub.announcementLifetimeTracker.StartLifetimeTimer(s.testShipID, func(string) {})
+
+	s.hub.HandleConnectionClosed(s.mockConnection, true)
+
+	assert.False(s.T(), s.hub.announcementLifetimeTracker.IsTimerActive(s.testShipID))
+}
+
 func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_NonAddCuNoTimer() {
 	// Test that timer is not started for non-AddCu devices
 
@@ -491,6 +510,22 @@ func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_Reconnectio
 	s.hub.HandleConnectionClosed(s.mockConnection, false) // handshake not completed but service trusted
 
 	// Assert - Should continue to auto-reannounce check (test completes successfully)
+}
+
+func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_FailedHandshakeKeepsReplacementWindow() {
+	svc, err := api.NewServiceDetails(s.testSKI, "AABBCCDD00112233", s.testShipID)
+	require.NoError(s.T(), err)
+	svc.SetPairingType(api.PairingTypeAddCu)
+	svc.SetTrusted(true)
+	require.True(s.T(), s.hub.addService(svc))
+
+	s.hub.addCuReplacementTracker.StartTimer(s.testShipID, func(string) {})
+	started := s.hub.addCuReplacementTracker.disconnectionTime
+
+	s.hub.HandleConnectionClosed(s.mockConnection, false)
+
+	assert.True(s.T(), s.hub.addCuReplacementTracker.IsTracking(s.testShipID))
+	assert.Equal(s.T(), started, s.hub.addCuReplacementTracker.disconnectionTime, "failed handshake must not restart the window")
 }
 
 func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_ReconnectionForCompletedHandshake() {
@@ -916,4 +951,22 @@ func (s *HubConnectionsRegistrySuite) Test_connectionForService_BackwardCompatib
 	emptySvc, _ := api.NewServiceDetails("", "", "")
 	conn = s.sut.connectionForService(emptySvc)
 	assert.Nil(s.T(), conn)
+}
+
+// Entries created by untrusted connections are removed on close, unless they carry pairing UI state
+func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_RemovesUntrustedEntry() {
+	untrusted, _ := api.NewServiceDetails(s.testSKI, "", "")
+	s.hub.addService(untrusted)
+	s.hub.registerConnection(s.mockConnection)
+
+	s.hub.HandleConnectionClosed(s.mockConnection, false)
+	assert.Nil(s.T(), s.hub.ServiceForIdentifier(s.testSKI, ""), "untrusted entry must be removed")
+
+	pending, _ := api.NewServiceDetails(s.otherSKI, "", "")
+	pending.ConnectionStateDetail().SetState(api.ConnectionStateReceivedPairingRequest)
+	s.hub.addService(pending)
+	s.hub.registerConnection(s.mockConnection2)
+
+	s.hub.HandleConnectionClosed(s.mockConnection2, false)
+	assert.NotNil(s.T(), s.hub.ServiceForIdentifier(s.otherSKI, ""), "entry with pairing state must be kept")
 }

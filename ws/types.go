@@ -10,6 +10,9 @@ const (
 	// close into a hang.
 	flushTimeout = 2 * time.Second
 
+	// Upper bound for close to wait for the read and write pumps to exit.
+	pumpsExitTimeout = 500 * time.Millisecond
+
 	// Time allowed to read the next pong message from the peer.
 	pongWait = 60 * time.Second // SHIP 4.2: ping interval + pong timeout
 	// Send pings to peer with this period. Must be less than pongWait.
