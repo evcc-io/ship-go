@@ -16,9 +16,9 @@ jobs:
       github.event.action == 'opened' ||
       (github.event.action == 'reopened' && github.event.sender.login == github.event.issue.user.login)
     permissions:
-      contents: write # push the fix branch (open-pr job only, the agent job reduces to read)
+      contents: read # triage never opens a PR
       issues: write # add labels + comment analysis + close duplicates
-      pull-requests: write # open the draft PR
+      pull-requests: write # the reusable job requests it, a caller may not grant less
       actions: read
     uses: ./.github/workflows/claude-issue-agent-run.yml
     with:
