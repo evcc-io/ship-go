@@ -3403,6 +3403,38 @@ func (suite *HubPairingCompositionTestSuite) TestInitializePairingServiceWithCon
 	assert.Contains(suite.T(), err.Error(), "mDNS interface does not support pairing operations")
 }
 
+// A dial in flight during UnregisterRemoteService must not re-add the service or register a connection.
+func TestUnregisterRemoteService_DuringInflightDial(t *testing.T) {
+	log := newDcEventLog()
+	dutCert, toolCert := certsBySkiOrder(t)
+
+	tool := newTestTool(t, log, toolCert, policyPassive)
+	dut := newDUT(t, dutCert)
+	peer := dut.trust(t, tool.ski)
+
+	release := tool.holdInbound()
+	defer release()
+
+	host, port := tool.address()
+	dialDone := dut.dial(peer, host, port)
+	log.waitFor(t, evATLSDone, 5*time.Second)
+
+	dut.UnregisterRemoteService(api.SKIToServiceIdentity(tool.ski))
+	require.Nil(t, dut.ServiceForIdentifier(tool.ski, ""))
+
+	release()
+	select {
+	case <-dialDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("dial did not return\n%s", log.dump())
+	}
+
+	assert.Nil(t, dut.ServiceForIdentifier(tool.ski, ""),
+		"the unregistered service must not be added back by the dial")
+	_, connected := dut.registeredConnection(tool.ski)
+	assert.False(t, connected, "no connection must be registered for an unregistered service")
+}
+
 // Start initializes the pairing service and sets hasStarted while other
 // goroutines read the pairing fields or call SetPairingService: run with -race.
 func TestHub_PairingFieldsConcurrentWithStart(t *testing.T) {
