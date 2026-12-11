@@ -181,7 +181,7 @@ func TestWebSocketShutdownTiming(t *testing.T) {
 // shuts the connection down itself and must not wait for pumpsWg, which still counts it.
 func TestReadPumpErrorDoesNotWaitForItself(t *testing.T) {
 	peerClose := make(chan struct{})
-	server, _, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server, resp, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -190,6 +190,7 @@ func TestReadPumpErrorDoesNotWaitForItself(t *testing.T) {
 		_ = conn.Close()
 	}))
 	defer server.Close()
+	defer resp.Body.Close()
 	defer clientConn.Close()
 
 	reported := make(chan struct{})
