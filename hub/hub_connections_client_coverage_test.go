@@ -2143,7 +2143,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionFlo
 	// 3. establishWebSocketConnection (fails)
 	// 4. Certificate validation (not reached)
 	// 5. Double connection check (not reached)
-	// 6. createShipConnection (not reached)
+	// 6. startShipConnection (not reached)
 
 	assert.Error(s.T(), err, "Should fail at WebSocket establishment step")
 	assert.NotContains(s.T(), err.Error(), "connection limit", "Should not fail at connection limit step")

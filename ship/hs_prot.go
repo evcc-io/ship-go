@@ -19,7 +19,6 @@ func (c *ShipConnection) handshakeProtocol_Init() {
 		c.setHandshakeTimer(timeoutTimerTypeWaitForReady, cmiTimeout)
 		c.setState(model.SmeProtHStateServerListenProposal, nil)
 	case ShipRoleClient:
-		c.setState(model.SmeProtHStateClientInit, nil)
 		c.handshakeProtocol_smeProtHStateClientInit()
 	}
 }

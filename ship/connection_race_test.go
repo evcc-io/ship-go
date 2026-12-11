@@ -414,7 +414,7 @@ func TestStopTimerSafe(t *testing.T) {
 	assert.False(t, stopped, "Should return false when timer not running")
 
 	// Start timer with longer duration to avoid firing during test
-	conn.startHandshakeTimer(time.Second*5, timeoutTimerTypeWaitForReady)
+	conn.setHandshakeTimer(timeoutTimerTypeWaitForReady, time.Second*5)
 	assert.True(t, conn.getHandshakeTimerRunning(), "Timer should be running")
 
 	// Stop timer safely

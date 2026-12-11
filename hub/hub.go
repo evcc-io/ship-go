@@ -35,7 +35,6 @@ var connectionInitiationDelayTimeRanges = []connectionInitiationDelayTimeRange{
 type announcementState struct {
 	target    api.PairingTarget
 	announcer api.PairingAnnouncerInterface
-	startTime time.Time
 }
 
 // handling the server and all connections to remote services
@@ -607,48 +606,6 @@ func foldInto(dst, src *api.ServiceDetails) {
 	}
 }
 
-// addService preserves the historical bool-returning API by delegating to
-// mergeOrAddService. Returns false only when the candidate is nil or its
-// identifiers conflict with an existing entry.
-func (h *Hub) addService(service *api.ServiceDetails) bool {
-	if service == nil {
-		return false
-	}
-	_, err := h.mergeOrAddService(service)
-	return err == nil
-}
-
-// remove a service from remote services
-//
-// Identifier comparison matches the lookup semantics of
-// ServiceForIdentifierFull: the SKI is normalized and the fingerprint is
-// compared case-insensitively.
-//
-// Parameters:
-//   - ski: The SKI (Subject Key Identifier) of the service. Required if fingerprint is not provided
-//   - fingerprint: The expected certificate fingerprint of the service. Required if SKI is not provided
-func (h *Hub) removeService(ski, fingerprint string) {
-	ski = util.NormalizeSKI(ski)
-	if ski == "" && fingerprint == "" {
-		return
-	}
-
-	h.muxReg.Lock()
-	defer h.muxReg.Unlock()
-
-	for i, service := range h.remoteServices {
-		if ski != "" && service.SKI() != ski {
-			continue
-		}
-		if fingerprint != "" && !strings.EqualFold(service.Fingerprint(), fingerprint) {
-			continue
-		}
-
-		h.remoteServices = append(h.remoteServices[:i], h.remoteServices[i+1:]...)
-		return
-	}
-}
-
 // removeServiceEntry removes the exact registry entry, regardless of which
 // identifiers it carries. Use this when the entry was already located via a
 // lookup — re-deriving it from identifiers can miss (or hit a different
@@ -921,11 +878,6 @@ func (h *Hub) callDeviceAutoTrustRemovedCallback(service *api.ServiceDetails, re
 }
 
 // New ServiceIdentity-based interface implementations
-
-// serviceFor is an internal helper to find ServiceDetails by ServiceIdentity
-func (h *Hub) serviceFor(identity api.ServiceIdentity) *api.ServiceDetails {
-	return h.ServiceForIdentifierFull(identity.SKI, identity.Fingerprint, identity.ShipID)
-}
 
 // ServiceForIdentifier finds a service by SKI and/or fingerprint.
 // If multiple entries match (split-state from a previous bug or persistence
