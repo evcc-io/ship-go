@@ -88,7 +88,7 @@ func TestAvahiProviderReconnectionEnhancements(t *testing.T) {
 		provider.manualShutdown = true
 		
 		// Start a fake reconnection that will check shutdown
-		go provider.attemptReconnect(nil, nil)
+		go provider.attemptReconnect(nil)
 		
 		// Wait for reconnection to stop
 		time.Sleep(200 * time.Millisecond)
@@ -153,7 +153,7 @@ func TestAvahiExponentialBackoff(t *testing.T) {
 		provider.manualShutdown = true // Will cause immediate exit
 		
 		// This should return quickly due to manualShutdown
-		provider.attemptReconnect(nil, nil)
+		provider.attemptReconnect(nil)
 		
 		// Test passes if no panic and method exists with backoff logic
 		assert.True(t, true, "exponential backoff is implemented")
