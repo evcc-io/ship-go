@@ -224,6 +224,11 @@ func (suite *ListenerTestSuite) TestValidatePairingRequest_InvalidHMAC() {
 		Return(nil).
 		Maybe()
 
+	suite.mockHistory.EXPECT().
+		HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).
+		Return(false).
+		Once()
+
 	// Mock HMAC validation (should fail)
 	suite.mockCrypto.EXPECT().
 		ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).
@@ -268,12 +273,6 @@ func (suite *ListenerTestSuite) TestValidatePairingRequest_ReplayAttack() {
 		Return(nil).
 		Maybe()
 
-	// Mock successful HMAC validation
-	suite.mockCrypto.EXPECT().
-		ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).
-		Return(nil).
-		Once()
-
 	// Mock replay detection (digest seen before)
 	suite.mockHistory.EXPECT().
 		HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).
@@ -289,6 +288,7 @@ func (suite *ListenerTestSuite) TestValidatePairingRequest_ReplayAttack() {
 	// Test validation - should detect replay and continue listening
 	result := suite.sut.handlePairingRequest(txtRecord)
 	assert.True(suite.T(), result, "should continue listening after replay detection")
+	suite.mockCrypto.AssertNotCalled(suite.T(), "ValidateDigest")
 
 	// Verify listener still active
 	status := suite.sut.GetListenerStatus()
@@ -397,6 +397,11 @@ func (suite *ListenerTestSuite) TestMdnsDiscovery_AlreadyPairedDevice() {
 		GetTrustedAddCuDevice().
 		Return(svc).
 		Maybe()
+
+	suite.mockHistory.EXPECT().
+		HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).
+		Return(false).
+		Once()
 
 	// Mock HMAC validation failure (since digest is invalid)
 	suite.mockCrypto.EXPECT().
@@ -723,6 +728,11 @@ func (suite *ListenerTestSuite) TestAddCuDeviceReplacement_FailedHMACValidation_
 		Return(svc).
 		Maybe()
 
+	suite.mockHistory.EXPECT().
+		HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).
+		Return(false).
+		Once()
+
 	// Mock HMAC validation - should fail
 	suite.mockCrypto.EXPECT().
 		ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).
@@ -810,12 +820,6 @@ func (suite *ListenerTestSuite) TestAddCuDeviceReplacement_ReplayAttackDuringRep
 		GetTrustedAddCuDevice().
 		Return(svc).
 		Maybe()
-
-	// Mock successful HMAC validation
-	suite.mockCrypto.EXPECT().
-		ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).
-		Return(nil).
-		Once()
 
 	// Mock replay detection (digest seen before)
 	suite.mockHistory.EXPECT().
@@ -1182,12 +1186,6 @@ func (suite *ListenerTestSuite) TestProcessPendingEntries_ReplayAttack_ShouldDet
 		GetTrustedAddCuDevice().
 		Return(nil).
 		Maybe()
-
-	txtRecordDigestBytes, _ := hexToBytes(txtRecord.Digest)
-	suite.mockCrypto.EXPECT().
-		ValidateDigest(suite.testSecret, mock.Anything, txtRecordDigestBytes).
-		Return(nil).
-		Once()
 
 	// Mock replay attack detection
 	suite.mockHistory.EXPECT().
