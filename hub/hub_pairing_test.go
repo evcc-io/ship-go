@@ -21,6 +21,7 @@ import (
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
 	"github.com/evcc-io/ship-go/mocks"
+	"github.com/evcc-io/ship-go/model"
 )
 
 // CompositeMdnsMock combines both MdnsInterface and MdnsPairingInterface
@@ -2871,7 +2872,8 @@ func (suite *EnablePairingListenerTestSuite) TestUnregisterRemoteService_Identit
 	suite.sut.remoteServices = append(suite.sut.remoteServices, service)
 
 	conn := mocks.NewShipConnectionInterface(suite.T())
-	conn.EXPECT().CloseConnection(true, 4500, mock.Anything).Return().Once()
+	// SHIP 13.4.8.1.1: trust removal is announced as "removedConnection"
+	conn.EXPECT().CloseConnection(true, 4500, string(model.ConnectionCloseReasonTypeRemovedconnection)).Return().Once()
 	suite.sut.connections["noskiconnski"] = conn
 	suite.sut.increaseConnectionAttemptCounter("noskiconnski")
 
