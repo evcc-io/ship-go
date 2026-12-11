@@ -3,9 +3,9 @@ package ship
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"fmt"
 	"strings"
-
-	"gitlab.com/c0b/go-ordered-json"
 )
 
 // convert incoming EEBUS json format into standard json format
@@ -27,57 +27,83 @@ func JsonFromEEBUSJson(data []byte) []byte {
 	return result
 }
 
-// convert objects in json to be arrays with each field being an array alement as eebus expects it
-func process_eebus_json_hierarchie_level(data interface{}) interface{} {
-	temp := data
-	switch temp.(type) {
-	case *ordered.OrderedMap:
-		var new_array = make([]interface{}, 0)
-
-		orderedData := data.(*ordered.OrderedMap)
-		iter := orderedData.EntriesIter()
-		for {
-			pair, ok := iter()
-			if !ok {
-				break
+// convert objects in json to be arrays with each field being an array element as eebus expects it.
+// Reads the tokens in order, so object fields keep the order EEBUS requires; scalars are copied verbatim.
+func writeEEBUSJsonValue(dec *jsontext.Decoder, enc *jsontext.Encoder) error {
+	switch dec.PeekKind() {
+	case '{':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+			return err
+		}
+		for dec.PeekKind() != '}' {
+			name, err := dec.ReadToken()
+			if err != nil {
+				return err
 			}
-			var new_value = process_eebus_json_hierarchie_level(pair.Value)
-			var new_object = map[string]interface{}{pair.Key: new_value}
-			new_array = append(new_array, new_object)
+			if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+				return err
+			}
+			if err := enc.WriteToken(name); err != nil {
+				return err
+			}
+			if err := writeEEBUSJsonValue(dec, enc); err != nil {
+				return err
+			}
+			if err := enc.WriteToken(jsontext.EndObject); err != nil {
+				return err
+			}
 		}
-		return new_array
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		return enc.WriteToken(jsontext.EndArray)
 
-	case []interface{}:
-		var new_array = make([]interface{}, 0)
-		for _, value := range data.([]interface{}) {
-			var new_value = process_eebus_json_hierarchie_level(value)
-			new_array = append(new_array, new_value)
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
 		}
-		return new_array
+		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+			return err
+		}
+		for dec.PeekKind() != ']' {
+			if err := writeEEBUSJsonValue(dec, enc); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		return enc.WriteToken(jsontext.EndArray)
+
 	default:
-		return data
+		value, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		return enc.WriteValue(value)
 	}
 }
 
 // convert json into the EEBUS json format
 func JsonIntoEEBUSJson(data []byte) (string, error) {
-	// EEBUS defines the items to be ordered in the array,
-	// so we can't use map[string]interface{} as that would
-	// cause a random order when Unmarshalling
-	var temp = ordered.NewOrderedMap()
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	if kind := dec.PeekKind(); kind != '{' {
+		if _, err := dec.ReadToken(); err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("expected a json object, got %v", kind)
+	}
 
-	if err := json.Unmarshal(data, &temp); err != nil {
+	var buf bytes.Buffer
+	if err := writeEEBUSJsonValue(dec, jsontext.NewEncoder(&buf)); err != nil {
 		return "", err
 	}
 
-	var result = process_eebus_json_hierarchie_level(temp)
-
-	var b, err = json.Marshal(result)
-	if err != nil {
-		return "", err
-	}
-
-	var json = string(b)
+	// the encoder ends a top-level value with a newline
+	var json = strings.TrimSuffix(buf.String(), "\n")
 
 	// we are lazy: fix the first item being put into an array
 	json = strings.TrimPrefix(json, "[")

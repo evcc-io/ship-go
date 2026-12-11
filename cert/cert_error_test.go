@@ -49,6 +49,9 @@ func TestCreateCertificate_ErrorPaths(t *testing.T) {
 	// Test 2: rand.Int error (line 56-57)
 	// This uses a custom mock that fails only after successful key generation
 	t.Run("RandInt_Error", func(t *testing.T) {
+		// since Go 1.26 key generation ignores a custom random source, which shifts the call count
+		t.Setenv("GODEBUG", "cryptocustomrand=1")
+
 		oldReader := rand.Reader
 		rand.Reader = &mockPartialFailingReader{failAfterNCalls: 2, realReader: oldReader} // Fail on 3rd call (after key gen)
 		defer func() { rand.Reader = oldReader }()

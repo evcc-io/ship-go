@@ -1,6 +1,6 @@
 module github.com/evcc-io/ship-go
 
-go 1.25.0
+go 1.27.0
 
 require (
 	github.com/enbility/go-avahi v1.1.0
@@ -8,7 +8,6 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/sasha-s/go-deadlock v0.3.5
 	github.com/stretchr/testify v1.11.1
-	gitlab.com/c0b/go-ordered-json v0.0.0-20201030195603-febf46534d5a
 	go.uber.org/mock v0.6.0
 )
 

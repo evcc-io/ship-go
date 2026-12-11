@@ -10,6 +10,10 @@ on:
     branches:
       - rollup
 
+# ship/helper.go uses encoding/json/jsontext, still behind an experiment
+env:
+  GOEXPERIMENT: jsonv2
+
 concurrency:
   group: default-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
