@@ -194,28 +194,9 @@ func (h *Hub) establishWebSocketConnection(serverName, host, port, path string, 
 	// SHIP 9.4 / 10.1: SNI carries the mDNS host name without the trailing dot, also when dialling an IP
 	dialer.TLSClientConfig.ServerName = strings.TrimSuffix(serverName, ".")
 
-	hostPort := net.JoinHostPort(host, port)
-	address := fmt.Sprintf("wss://%s%s", hostPort, path)
+	// SHIP 10.2: present host, port and path exactly as discovered, so no retry without the path
+	address := fmt.Sprintf("wss://%s%s", net.JoinHostPort(host, port), path)
 	conn, resp, err := dialer.Dial(address, nil)
-	if err == nil {
-		defer resp.Body.Close()
-		return conn, nil
-	}
-
-	// an incoming connection took this attempt over, so do not open a second socket
-	if state != nil && state.wasSuperseded() {
-		return nil, err
-	}
-
-	// A rejected certificate is a property of the peer, not of the URL path - retrying
-	// without the path would only repeat the same failed handshake.
-	if errors.Is(err, errCertificateRejected) {
-		return nil, err
-	}
-
-	// Try without path if the first attempt failed
-	address = fmt.Sprintf("wss://%s", hostPort)
-	conn, resp, err = dialer.Dial(address, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +342,7 @@ func (h *Hub) shouldAttemptConnection(remoteService *api.ServiceDetails) bool {
 		return false
 	}
 
-	return h.IsRemoteServiceForSKIPaired(remoteService.SKI())
+	return service.Trusted()
 }
 
 // tryConnectionViaHost attempts connection using hostname
