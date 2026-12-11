@@ -20,9 +20,8 @@ jobs:
       issues: write # add labels + comment analysis + close duplicates
       pull-requests: write # the reusable job requests it, a caller may not grant less
       actions: read
+      id-token: write # exchange the GitHub OIDC token for Claude API access
     uses: ./.github/workflows/claude-issue-agent-run.yml
     with:
       issue_number: ${{ github.event.issue.number }}
       mode: triage
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
