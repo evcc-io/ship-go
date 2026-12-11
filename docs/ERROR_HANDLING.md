@@ -472,5 +472,4 @@ func (h *MyHubReader) healthCheck() {
 
 For persistent issues, see:
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) - Comprehensive debugging guide
-- [SECURITY.md](../SECURITY.md) - Security-related error explanations
 - [GitHub Issues](https://github.com/enbility/ship-go/issues) - Known issues and solutions

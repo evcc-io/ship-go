@@ -37,7 +37,7 @@ connection.StartHandshake()
 
 ## Security Note
 
-These examples use auto-accept pairing for simplicity. **Never use auto-accept in production!** See [SECURITY.md](../SECURITY.md) for proper security implementation.
+These examples use auto-accept pairing for simplicity. **Never use auto-accept in production!**
 
 ## Prerequisites
 

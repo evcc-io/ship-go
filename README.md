@@ -51,7 +51,6 @@ Includes:
 
 ### Getting Started
 - **[Getting Started Guide](docs/GETTING_STARTED.md)** - Complete guide to integrating ship-go (🚀 10 minute quickstart)
-- **[Security Model](SECURITY.md)** - Why `InsecureSkipVerify: true` is correct and secure
 - **[Working Examples](examples/)** - 5 complete examples from quickstart to production
 - **[Error Handling](docs/ERROR_HANDLING.md)** - Common errors and solutions
 
@@ -441,4 +440,3 @@ For complete details, see [Specification Compliance](docs/SPEC_COMPLIANCE.md) (9
 **Security Model:**
 - Uses self-signed certificates with SKI-based device identification
 - `InsecureSkipVerify: true` is **correct and secure** per SHIP specification
-- See [Security Model](SECURITY.md) for detailed explanation

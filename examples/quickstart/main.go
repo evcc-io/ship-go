@@ -66,7 +66,7 @@ func (s *SimpleHubReader) ServicePairingDetailUpdate(identity api.ServiceIdentit
 // WARNING: Only return true for development. Production should prompt the user!
 func (s *SimpleHubReader) AllowWaitingForTrust(identity api.ServiceIdentity) bool {
 	log.Printf("🤝 Auto-accepting pairing from device: %s (DEV MODE)", identity.SKI)
-	return true // Auto-accept for this demo - see SECURITY.md for production guidance
+	return true // Auto-accept for this demo only
 }
 
 func main() {

@@ -560,7 +560,6 @@ The ship-go library is well-structured and correctly implements the SHIP protoco
 - **Impact**: Usability
 - **Status**: Comprehensive documentation implemented (2025-07-09)
 - **What was implemented**:
-  - **Security model explanation**: [SECURITY.md](../../SECURITY.md) - Clear explanation of InsecureSkipVerify
   - **Getting started guide**: [docs/GETTING_STARTED.md](../../docs/GETTING_STARTED.md) - 10-minute quickstart
   - **Spec deviation documentation**: [docs/SPEC_COMPLIANCE.md](../../docs/SPEC_COMPLIANCE.md) - 95% compliance analysis
   - **Integration examples**: [examples/](../../examples/) - 5 complete working examples
