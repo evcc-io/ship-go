@@ -70,21 +70,6 @@ func NewService(
 	}, nil
 }
 
-// GetLocalFingerprint returns the SHA-256 fingerprint of the local certificate
-// This is a convenience method that wraps the cert package function
-func (s *Service) GetLocalFingerprint() (string, error) {
-	if s.localCert == nil {
-		return "", api.ErrInvalidCertificate
-	}
-	return cert.FingerprintFromCertificate(s.localCert)
-}
-
-// ValidateRemoteFingerprint validates a remote certificate against expected fingerprint
-// This is a convenience method that wraps the cert package function
-func (s *Service) ValidateRemoteFingerprint(remoteCert *x509.Certificate, expectedFingerprint string) error {
-	return cert.ValidateFingerprint(remoteCert, expectedFingerprint)
-}
-
 // Start starts the pairing service (implements ShipPairingServiceInterface)
 func (s *Service) Start() error {
 	s.mux.Lock()

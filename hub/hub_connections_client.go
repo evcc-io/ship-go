@@ -204,12 +204,6 @@ func (h *Hub) establishWebSocketConnection(serverName, host, port, path string, 
 	return conn, nil
 }
 
-// createShipConnection creates and initializes a SHIP connection
-// This is a focused function that handles SHIP connection setup
-func (h *Hub) createShipConnection(conn *websocket.Conn, remoteService *api.ServiceDetails) {
-	h.startShipConnection(conn, remoteService, ship.ShipRoleClient)
-}
-
 // connectFoundService establishes a connection to another EEBUS service.
 // serverName is the mDNS host name sent as SNI; if empty, host is used.
 //
@@ -315,7 +309,7 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, serverName,
 	}
 
 	// Create and setup SHIP connection
-	h.createShipConnection(conn, remoteService)
+	h.startShipConnection(conn, remoteService, ship.ShipRoleClient)
 
 	return nil
 }

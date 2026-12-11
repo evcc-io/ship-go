@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
@@ -44,7 +43,7 @@ func (h *Hub) PairingDetailFor(identity api.ServiceIdentity) *api.ConnectionStat
 		return api.NewConnectionStateDetail(state, shipError)
 	}
 
-	service := h.serviceFor(identity)
+	service := h.ServiceFor(identity)
 	if service == nil {
 		return nil
 	}
@@ -188,7 +187,7 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 	ski := util.NormalizeSKI(identity.SKI)
 	var existingC api.ShipConnectionInterface
-	if service := h.serviceFor(identity); service != nil {
+	if service := h.ServiceFor(identity); service != nil {
 		// Resolve before removing the entry: an identity without SKI only
 		// reaches its SKI and connection through the stored service.
 		ski = service.SKI()
@@ -250,7 +249,7 @@ func (h *Hub) CancelPairing(identity api.ServiceIdentity) {
 		existingC.AbortPendingHandshake()
 	}
 
-	if service := h.serviceFor(identity); service != nil {
+	if service := h.ServiceFor(identity); service != nil {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		service.SetTrusted(false)
 
@@ -474,7 +473,6 @@ func (h *Hub) StartAnnouncementTo(target api.PairingTarget) error {
 	state := announcementState{
 		target:    target,
 		announcer: announcer,
-		startTime: time.Now(),
 	}
 
 	// Enable the announcer with the target's secret

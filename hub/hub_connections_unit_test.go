@@ -243,22 +243,6 @@ func TestInitateConnectionBasics(t *testing.T) {
 	})
 }
 
-// =============================================================================
-// SHIP CONNECTION CREATION TESTS
-// =============================================================================
-
-// TestCreateShipConnection tests the SHIP connection creation function
-func TestCreateShipConnection(t *testing.T) {
-	// Skip this test due to WebSocket connection complexity
-	// Following CLAUDE.md guidance about avoiding real connections in unit tests
-	// The createShipConnection function is straightforward and mainly calls other tested functions:
-	// - ws.NewWebsocketConnection() (tested in ws package)
-	// - ship.NewConnectionHandler() (tested in ship package)
-	// - h.registerConnection() (tested via other connection tests)
-	// Coverage improvement will come from integration tests rather than unit tests
-	t.Skip("Skipping createShipConnection test - requires complex WebSocket mocking that leads to race conditions")
-}
-
 // TestConnectFoundServiceEdgeCases tests additional edge cases for connectFoundService
 func TestConnectFoundServiceEdgeCases(t *testing.T) {
 	t.Run("empty_host", func(t *testing.T) {

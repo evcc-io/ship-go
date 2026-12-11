@@ -16,7 +16,7 @@ import (
 //
 // Key features:
 // - Single device tracking: Only one device can be tracked at a time
-// - 15-minute default timeout: Configurable via NewAddCuReplacementTrackerWithTimeout
+// - 15-minute default timeout
 // - Automatic cleanup: Timer resources are properly managed
 // - Thread-safe: All operations are protected by mutex
 //
@@ -39,11 +39,6 @@ import (
 //	// Cancel timer if device reconnects
 //	if deviceReconnected {
 //	    tracker.StopTimer(shipID)
-//	}
-//
-//	// Check if currently tracking a device
-//	if tracker.IsTracking(shipID) {
-//	    log.Printf("Waiting for device %s to reconnect", shipID)
 //	}
 type AddCuReplacementTracker struct {
 	// timeout is the duration to wait for replacement detection
@@ -184,32 +179,6 @@ func (t *AddCuReplacementTracker) StopAll() {
 	t.timer = nil
 }
 
-// IsTracking returns true if the tracker is currently tracking the specified device.
-//
-// This method checks whether a timer is active for the given device, useful for
-// debugging and monitoring the replacement detection state.
-//
-// Parameters:
-// - shipID: The SHIP ID of the device to check
-//
-// Returns:
-// - true if the device is being tracked with an active timer
-// - false if the device is not being tracked or timer has expired
-//
-// Thread-safety: This method is thread-safe and can be called concurrently.
-func (t *AddCuReplacementTracker) IsTracking(shipID string) bool {
-	t.mutex.RLock()
-	defer t.mutex.RUnlock()
-
-	// Empty ShipID is never considered as "being tracked"
-	// Even if tracker's pairedDeviceShipID is also empty (initial state)
-	if shipID == "" {
-		return false
-	}
-
-	return t.pairedDeviceShipID == shipID
-}
-
 // IsInReplacementWindow returns true if any AddCu device is currently being tracked.
 //
 // This method checks if there is an active replacement timer running, which indicates
@@ -246,31 +215,6 @@ func (t *AddCuReplacementTracker) IsInReplacementWindow() bool {
 func NewAddCuReplacementTracker() *AddCuReplacementTracker {
 	return &AddCuReplacementTracker{
 		timeout: 15 * time.Minute,
-		mutex:   sync.RWMutex{},
-	}
-}
-
-// NewAddCuReplacementTrackerWithTimeout creates a tracker with custom timeout.
-//
-// This constructor allows customization of the timeout duration, useful for
-// testing or special deployment scenarios.
-//
-// Parameters:
-// - timeout: Duration to wait before considering device replaced
-//
-// Returns:
-// - *AddCuReplacementTracker: A new tracker instance with specified timeout
-//
-// Example:
-//
-//	// Create tracker with 5-minute timeout for testing
-//	tracker := NewAddCuReplacementTrackerWithTimeout(5 * time.Minute)
-//	tracker.StartTimer(shipID, func(expiredShipID string) {
-//	    handleTimeout(expiredShipID)
-//	})
-func NewAddCuReplacementTrackerWithTimeout(timeout time.Duration) *AddCuReplacementTracker {
-	return &AddCuReplacementTracker{
-		timeout: timeout,
 		mutex:   sync.RWMutex{},
 	}
 }

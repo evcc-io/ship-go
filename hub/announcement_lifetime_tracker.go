@@ -137,28 +137,6 @@ func (t *AnnouncementLifetimeTracker) CancelLifetimeTimer(shipID string) {
 		"shipID", shipID)
 }
 
-// IsTimerActive returns true if a lifetime timer is currently running for the
-// specified device (i.e., the device is connected and the 15-minute countdown is in progress).
-//
-// A timer is considered active from the moment StartLifetimeTimer is called until
-// either the timer expires (and the callback fires) or CancelLifetimeTimer is called.
-//
-// Parameters:
-//   - shipID: The SHIP ID to check
-//
-// Thread-safety: This method is thread-safe.
-func (t *AnnouncementLifetimeTracker) IsTimerActive(shipID string) bool {
-	t.mutex.RLock()
-	defer t.mutex.RUnlock()
-
-	if shipID == "" {
-		return false
-	}
-
-	_, exists := t.timers[shipID]
-	return exists
-}
-
 // StopAll cancels all active lifetime timers.
 // This should be called during Hub shutdown to prevent timer goroutines
 // from firing after the Hub is torn down.

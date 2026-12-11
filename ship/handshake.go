@@ -498,8 +498,3 @@ func (c *ShipConnection) stopTimerSafe() bool {
 
 	return wasRunning
 }
-
-// startHandshakeTimer starts the handshake timer (exposed for testing)
-func (c *ShipConnection) startHandshakeTimer(duration time.Duration, timerType timeoutTimerType) {
-	c.setHandshakeTimer(timerType, duration)
-}
