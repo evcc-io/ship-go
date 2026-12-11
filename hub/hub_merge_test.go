@@ -335,10 +335,8 @@ func TestLookupFull_TrustedWinsOnSplitState(t *testing.T) {
 func TestLookupFull_FirstMatchWhenNoneTrusted(t *testing.T) {
 	h := newMergeHub()
 	a := mkSvc(t, "", "FP1", "shipA")
-	b := mkSvc(t, "", "FP1", "shipB")
-	// b would conflict with a on shipID; build only a-style entries that
-	// share fingerprint to avoid that.
-	b = mkSvc(t, "ski2", "FP1", "")
+	// b shares only the fingerprint with a, not the shipID.
+	b := mkSvc(t, "ski2", "FP1", "")
 	h.remoteServices = append(h.remoteServices, a, b)
 	got := h.ServiceForIdentifierFull("", "FP1", "")
 	assert.Same(t, a, got, "first match wins when no entry is trusted")

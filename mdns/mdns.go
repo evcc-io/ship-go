@@ -21,6 +21,8 @@ var ErrNoInterfacesAvailable = errors.New("none of the configured interfaces are
 
 const shipWebsocketPath = "/ship/"
 
+const txtversKey = "txtvers"
+
 // interfaceRefreshInterval is the interval at which the mDNS manager
 // checks for interface availability changes
 const interfaceRefreshInterval = 15 * time.Second
@@ -1041,7 +1043,7 @@ func (m *MdnsManager) processShipPairingMdnsEntry(elements map[string]string, se
 	}
 
 	// check for mandatory text elements
-	mapItems := []string{"txtvers", "parType", "forId", "forPar", "trustId", "trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
+	mapItems := []string{txtversKey, "parType", "forId", "forPar", "trustId", "trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
 	for _, item := range mapItems {
 		if _, ok := elements[strings.ToLower(item)]; !ok {
 			logging.Log().Debug("mdns: pairing - missing mandatory element", item, serviceName)
@@ -1049,7 +1051,7 @@ func (m *MdnsManager) processShipPairingMdnsEntry(elements map[string]string, se
 		}
 	}
 
-	txtvers := elements["txtvers"]
+	txtvers := elements[txtversKey]
 	// Validate txtvers value (must be "1" per SHIP spec)
 	if txtvers != "1" {
 		logging.Log().Debug("mdns: pairing - invalid txtvers value", txtvers, serviceName)
@@ -1162,7 +1164,7 @@ func isUpperHexOfLength(v string, n int) bool {
 // processShipMdnsEntry processes a standard _ship._tcp mDNS entry (original processMdnsEntry logic)
 func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceName, host string, addresses []net.IP, port int, remove bool) {
 	// check for mandatory text elements
-	mapItems := []string{"txtvers", "id", "path", "ski", "register"}
+	mapItems := []string{txtversKey, "id", "path", "ski", "register"}
 	for _, item := range mapItems {
 		if _, ok := elements[item]; !ok {
 			logging.Log().Debug("mdns: txt - missing mandatory element", item)
@@ -1170,7 +1172,7 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 		}
 	}
 
-	txtvers := elements["txtvers"]
+	txtvers := elements[txtversKey]
 	// value of mandatory txtvers has to be 1 or the response be ignored: SHIP 7.3.2
 	if txtvers != "1" {
 		logging.Log().Debug("mdns: txt - unknown txtvers", txtvers)
@@ -1560,7 +1562,7 @@ func (m *MdnsManager) IsPairingServiceAnnounced() bool {
 // convertPairingTXTToArray converts ShipPairingTXT to string array for provider (fixed per sub-agent review)
 func (m *MdnsManager) convertPairingTXTToArray(txtRecord *api.ShipPairingTXT) []string {
 	// Fixed ordering per SHIP spec section 7.4
-	fieldOrder := []string{"txtvers", "parType", "forId", "forPar", "trustId",
+	fieldOrder := []string{txtversKey, "parType", "forId", "forPar", "trustId",
 		"trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
 
 	txtMap := txtRecord.ToMap()

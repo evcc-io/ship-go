@@ -402,8 +402,9 @@ func TestHub_StartShipConnection_ClosedBeforeRegistration(t *testing.T) {
 				socket.Conn = c
 				return socket, nil
 			}}
-			conn, _, err := dialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
 			require.NoError(t, err)
+			_ = resp.Body.Close()
 
 			// Holding muxReg stops Run before its first write, until the socket is closed.
 			// Run then fails synchronously and the close is handled before registration.

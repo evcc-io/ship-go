@@ -11,7 +11,7 @@ func validateTxtversOrder(txt []string) bool {
 		return true
 	}
 	key, value, ok := strings.Cut(txt[0], "=")
-	return ok && strings.EqualFold(key, "txtvers") && value == "1"
+	return ok && strings.EqualFold(key, txtversKey) && value == "1"
 }
 
 // parseTxt parses mDNS TXT entries into a key/value map.
