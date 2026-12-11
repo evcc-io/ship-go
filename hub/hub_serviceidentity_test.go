@@ -78,7 +78,7 @@ func (s *HubServiceIdentitySuite) TestRegisterRemoteServiceIdentity_EquivalentTo
 	service := s.sut.ServiceFor(identity)
 	assert.NotNil(s.T(), service)
 	assert.Equal(s.T(), "registerski", service.SKI()) // Should be normalized
-	assert.Equal(s.T(), "REGISTER-FINGERPRINT", service.Fingerprint()) // Should be normalized
+	assert.Equal(s.T(), "REGISTER-FINGERPRINT", service.Fingerprint())
 	assert.Equal(s.T(), "register-shipid", service.ShipID())
 	assert.True(s.T(), service.Trusted()) // Should be trusted after registration
 }

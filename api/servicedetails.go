@@ -100,7 +100,7 @@ func NewServiceDetails(ski, fingerprint, shipid string) (*ServiceDetails, error)
 
 	service := &ServiceDetails{
 		ski:                   util.NormalizeSKI(ski), // standardize the provided SKI strings
-		fingerprint:           strings.ToUpper(fingerprint), // SHIP fingerprints are uppercase hex
+		fingerprint:           strings.ToUpper(fingerprint),
 		shipID:                shipid,
 		connectionStateDetail: connState,
 		pairingType:           PairingTypeDefault, // default to traditional pairing
