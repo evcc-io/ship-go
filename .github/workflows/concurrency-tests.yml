@@ -9,13 +9,6 @@ on:
     branches:
       - dev
       - main
-  # Run on PRs that modify concurrency-critical files
-  pull_request:
-    paths:
-      - 'ship/**/*.go'
-      - 'hub/**/*.go'
-      - 'internal/testing/testhelper/**/*.go'
-      - '**/*_test.go'
   # Allow manual triggering
   workflow_dispatch:
   # Run nightly to catch any intermittent issues
