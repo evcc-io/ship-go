@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"strings"
 	"time"
 
 	"github.com/evcc-io/ship-go/api"
@@ -264,7 +265,7 @@ func (h *Hub) connectionForService(service *api.ServiceDetails) api.ShipConnecti
 		}
 
 		// Match by fingerprint (reliable for AddCu devices)
-		if targetFingerprint != "" && connService.Fingerprint() == targetFingerprint {
+		if targetFingerprint != "" && strings.EqualFold(connService.Fingerprint(), targetFingerprint) {
 			return conn
 		}
 

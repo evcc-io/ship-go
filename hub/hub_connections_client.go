@@ -169,7 +169,7 @@ func validateRemoteCertificate(remoteCerts []*x509.Certificate, expectedSKI, exp
 		}
 	}
 
-	if expectedFingerprint != "" && remoteFingerprint != expectedFingerprint {
+	if expectedFingerprint != "" && !strings.EqualFold(remoteFingerprint, expectedFingerprint) {
 		return CertificateValidationResult{
 			Valid: false,
 			Error: fmt.Errorf("fingerprint mismatch: expected %s, got %s", expectedFingerprint, remoteFingerprint),
