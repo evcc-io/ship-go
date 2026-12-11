@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -49,6 +50,12 @@ type Hub struct {
 	// the raw socket so an incoming connection can retire the dial synchronously,
 	// see SHIP 12.2.2 and hub_connections_dialstate.go
 	connectionsInitiating map[string]*dialState
+
+	// set by Shutdown under muxCon: no further connection attempts, and a connection established afterwards is not registered
+	shutDown bool
+
+	// incoming connections admitted by ServeHTTP but not yet registered
+	connectionsIncoming int
 
 	port        int
 	certificate tls.Certificate
@@ -192,7 +199,17 @@ func (h *Hub) Start() error {
 
 	// Reset server state for a fresh start or retry after a previous failure
 	h.serverStarted = make(chan struct{})
+	h.muxCon.Lock()
+	h.shutDown = false
+	h.muxCon.Unlock()
 	h.serverStartErr = nil
+
+	// Shutdown cancels the pairing context; renew it for a restart
+	h.muxPairingListener.Lock()
+	if h.pairingCtx.Err() != nil {
+		h.pairingCtx, h.pairingCancel = context.WithCancel(context.Background())
+	}
+	h.muxPairingListener.Unlock()
 
 	// start the websocket server
 	if err := h.startWebsocketServer(); err != nil {
@@ -345,10 +362,18 @@ func (h *Hub) Shutdown() {
 	// Then shutdown mDNS
 	h.mdns.Shutdown()
 
+	// before the timers are stopped: a callback that fired already must not dial any more
+	h.muxCon.Lock()
+	h.shutDown = true
+	h.muxCon.Unlock()
+
 	// Cancel all pending connection delay timers
 	h.muxTimers.Lock()
 	for ski, timer := range h.connectionDelayTimers {
-		timer.Stop()
+		// a stopped timer's callback never clears the attempt flag, see cancelConnectionDelayTimer
+		if timer.Stop() {
+			h.setConnectionAttemptRunning(ski, false)
+		}
 		delete(h.connectionDelayTimers, ski)
 	}
 	h.muxTimers.Unlock()
@@ -756,12 +781,14 @@ func (h *Hub) StopAddCuReplacementTimer(service *api.ServiceDetails) {
 // that are trusted but not currently connected during hub startup.
 // This ensures the Device Replacement Timing Logic works correctly across application restarts.
 func (h *Hub) startAddCuReplacementTimersForOfflineDevices() {
+	// connectionForService takes muxCon and then muxReg, so it must not run under muxReg
 	h.muxReg.RLock()
-	defer h.muxReg.RUnlock()
+	services := slices.Clone(h.remoteServices)
+	h.muxReg.RUnlock()
 
 	offlineAddCuCount := 0
 
-	for _, service := range h.remoteServices {
+	for _, service := range services {
 		// Only process AddCu devices (devices paired via SHIP Pairing Service)
 		if service.PairingType() != api.PairingTypeAddCu {
 			continue
@@ -877,8 +904,8 @@ func (h *Hub) ServiceForIdentifierFull(ski, fingerprint, shipID string) *api.Ser
 	ski = util.NormalizeSKI(ski)
 	fpUpper := strings.ToUpper(fingerprint)
 
-	h.muxReg.Lock()
-	defer h.muxReg.Unlock()
+	h.muxReg.RLock()
+	defer h.muxReg.RUnlock()
 
 	var firstMatch *api.ServiceDetails
 	for _, service := range h.remoteServices {

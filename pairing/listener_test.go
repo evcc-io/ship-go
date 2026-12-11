@@ -3,6 +3,9 @@ package pairing
 import (
 	"context"
 	"errors"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1289,6 +1292,59 @@ func (suite *ListenerTestSuite) TestStartListening_SnapshotReadError_KeepsListen
 		"a failed snapshot read must not tear down the subscription")
 
 	assert.NoError(suite.T(), sut.StopListening())
+}
+
+func (suite *ListenerTestSuite) TestConcurrentDelivery_AcceptsOnce() {
+	// The browse callback and the snapshot evaluation started by StartListening
+	// may deliver records at the same time; only one may be accepted.
+	txtRecord := suite.createValidTestTXTRecord()
+
+	suite.mockMdns.EXPECT().SearchPairingServices(mock.AnythingOfType("func(*api.ShipPairingTXT) bool")).Return(nil).Once()
+	suite.mockCrypto.EXPECT().ValidateDigest(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
+	suite.mockHistory.EXPECT().HasSeenDigest(mock.Anything, mock.Anything).Return(false).Maybe()
+	suite.mockHistory.EXPECT().RecordPairing(mock.Anything, mock.Anything).Return().Maybe()
+
+	var accepted atomic.Int32
+	suite.mockHub.EXPECT().OnPairingSuccess(txtRecord.TrustId, txtRecord.TrustPar).Return().Maybe().
+		Run(func(mock.Arguments) {
+			accepted.Add(1)
+			time.Sleep(50 * time.Millisecond)
+		})
+
+	assert.NoError(suite.T(), suite.sut.StartListening(context.Background(), suite.testSecret))
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			suite.sut.handleMdnsDiscovery(txtRecord)
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(suite.T(), int32(1), accepted.Load(), "pairing must be accepted exactly once")
+}
+
+func (suite *ListenerTestSuite) TestStopStartCycles_NoGoroutineLeak() {
+	// The stop watcher must end with its listener session, not with the
+	// long-lived parent context, and must not stop a later session.
+	suite.mockMdns.EXPECT().SearchPairingServices(mock.AnythingOfType("func(*api.ShipPairingTXT) bool")).Return(nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	baseline := runtime.NumGoroutine()
+	for range 50 {
+		assert.NoError(suite.T(), suite.sut.StartListening(ctx, suite.testSecret))
+		assert.NoError(suite.T(), suite.sut.StopListening())
+	}
+	assert.NoError(suite.T(), suite.sut.StartListening(ctx, suite.testSecret))
+
+	assert.Eventually(suite.T(), func() bool {
+		return runtime.NumGoroutine() <= baseline+5
+	}, 2*time.Second, 10*time.Millisecond, "stop watcher goroutines leaked")
+	assert.True(suite.T(), suite.sut.GetListenerStatus().Active, "a stale watcher must not stop the current session")
 }
 
 /* Test Helper Functions */
