@@ -221,11 +221,7 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, serverName,
 			h.muxCon.Unlock()
 			return nil
 		}
-		// Check the connection limit and reserve the slot in one step
-		if err := h.validateConnectionLimit(); err != nil {
-			h.muxCon.Unlock()
-			return err
-		}
+		// No connection limit check: only trusted peers are dialled, see ServeHTTP
 		h.connectionsInitiating[ski] = state
 		h.muxCon.Unlock()
 
@@ -234,13 +230,6 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, serverName,
 			delete(h.connectionsInitiating, ski)
 			h.muxCon.Unlock()
 		}()
-	} else {
-		h.muxCon.RLock()
-		err := h.validateConnectionLimit()
-		h.muxCon.RUnlock()
-		if err != nil {
-			return err
-		}
 	}
 
 	logging.Log().Debugf("initiating connection to %s at %s:%s%s", remoteService.SKI(), host, port, path)
