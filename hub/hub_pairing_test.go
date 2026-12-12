@@ -3585,3 +3585,52 @@ func TestHub_SetPairingServiceAtomicWithStart(t *testing.T) {
 	h.muxPairing.Unlock()
 	assert.NoError(t, <-errCh)
 }
+
+// SHIP 12.3.1.1: the auto accept window lasts at most 2 minutes and closes
+// after the first accepted unknown key.
+func TestSetAutoAccept_WindowClosesOnTimeoutAndFirstKey(t *testing.T) {
+	updated := make(chan struct{})
+	reader := mocks.NewHubReaderInterface(t)
+	reader.EXPECT().ServicePairingDetailUpdate(mock.Anything, mock.Anything).Return().Run(func(api.ServiceIdentity, *api.ConnectionStateDetail) {
+		close(updated)
+	}).Once()
+	mdnsMock := mocks.NewMdnsInterface(t)
+	mdnsDisabled := make(chan struct{}, 4)
+	mdnsMock.EXPECT().SetAutoAccept(mock.Anything).Return().Run(func(enable bool) {
+		if !enable {
+			select {
+			case mdnsDisabled <- struct{}{}:
+			default:
+			}
+		}
+	})
+	mdnsMock.EXPECT().Shutdown().Return().Maybe()
+
+	localService, _ := api.NewServiceDetails("localski", "", "")
+	h, err := newTestHub(reader, mdnsMock, 0, tls.Certificate{}, localService, nil)
+	require.NoError(t, err)
+	defer h.Shutdown()
+
+	assert.Equal(t, 2*time.Minute, h.autoAcceptWindow)
+
+	h.autoAcceptWindow = 50 * time.Millisecond
+	h.SetAutoAccept(true)
+	assert.Eventually(t, func() bool { return !h.IsAutoAcceptEnabled() }, time.Second, 10*time.Millisecond,
+		"the window must close after its duration")
+	select {
+	case <-mdnsDisabled:
+	case <-time.After(time.Second):
+		t.Fatal("mdns auto accept must be disabled after the window closes")
+	}
+
+	h.autoAcceptWindow = time.Minute
+	h.SetAutoAccept(true)
+	service, err := api.NewServiceDetails("unknownski", "", "")
+	require.NoError(t, err)
+	require.True(t, h.addService(service))
+
+	h.HandleShipHandshakeStateUpdate("unknownski", model.ShipState{State: model.SmeHelloStateOk})
+	assert.True(t, service.Trusted())
+	assert.False(t, h.IsAutoAcceptEnabled(), "the window must close after the first accepted key")
+	<-updated
+}
