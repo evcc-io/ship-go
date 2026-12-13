@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
@@ -136,6 +137,11 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 		return
 	}
 
+	// trusting the service lifts a block set by CancelPairing
+	h.muxCon.Lock()
+	delete(h.deniedUntil, service.SKI())
+	h.muxCon.Unlock()
+
 	// if the hub has not started, simply add it
 	if !h.checkHasStarted() {
 		h.checkAutoReannounce()
@@ -251,11 +257,19 @@ func (h *Hub) CancelPairing(identity api.ServiceIdentity) {
 		existingC.AbortPendingHandshake()
 	}
 
+	ski := util.NormalizeSKI(identity.SKI)
 	if service := h.ServiceFor(identity); service != nil {
+		ski = service.SKI()
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		service.SetTrusted(false)
 
 		h.hubReader.ServicePairingDetailUpdate(identity, service.ConnectionStateDetail())
+	}
+
+	if ski != "" {
+		h.muxCon.Lock()
+		h.deniedUntil[ski] = time.Now().Add(pairingDeniedBlockDuration)
+		h.muxCon.Unlock()
 	}
 }
 

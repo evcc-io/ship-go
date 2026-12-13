@@ -74,20 +74,54 @@ func (h *Hub) verifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.
 	return nil
 }
 
-// isDoubleConnectionRequest reports whether an incoming request comes from a SKI that
-// already has a connection or is being dialled, i.e. whether it is a double connection in the sense of
-// SHIP 12.2.2 rather than an additional peer.
-func (h *Hub) isDoubleConnectionRequest(r *http.Request) bool {
+// How long incoming connections from a SKI are rejected after its pairing was denied
+// with CancelPairing. Limited in time so that two devices that denied each other can
+// still be paired later.
+const pairingDeniedBlockDuration = 5 * time.Minute
+
+// requestSKI returns the normalized SKI of the client certificate, or "" if there is none.
+func requestSKI(r *http.Request) string {
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
-		return false
+		return ""
 	}
 
 	ski, err := cert.SkiFromCertificate(r.TLS.PeerCertificates[0])
 	if err != nil {
+		return ""
+	}
+
+	return util.NormalizeSKI(ski)
+}
+
+// isPairingDenied reports whether incoming connections from the SKI are currently rejected.
+func (h *Hub) isPairingDenied(ski string) bool {
+	// trust gained by other means than RegisterRemoteService, e.g. SHIP Pairing, wins
+	if h.IsAutoAcceptEnabled() {
+		return false
+	}
+	if service := h.ServiceForIdentifier(ski, ""); service != nil && service.Trusted() {
 		return false
 	}
 
-	ski = util.NormalizeSKI(ski)
+	h.muxCon.Lock()
+	defer h.muxCon.Unlock()
+
+	until, ok := h.deniedUntil[ski]
+	if ok && !time.Now().Before(until) {
+		delete(h.deniedUntil, ski)
+		return false
+	}
+	return ok
+}
+
+// isDoubleConnectionRequest reports whether an incoming request comes from a SKI that
+// already has a connection or is being dialled, i.e. whether it is a double connection in the sense of
+// SHIP 12.2.2 rather than an additional peer.
+func (h *Hub) isDoubleConnectionRequest(r *http.Request) bool {
+	ski := requestSKI(r)
+	if ski == "" {
+		return false
+	}
 
 	// an outgoing dial to this SKI already holds a slot
 	h.muxCon.RLock()
@@ -139,6 +173,14 @@ func (h *Hub) startWebsocketServer() error {
 // ServeHTTP handles incoming HTTP connection requests
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.TLS = requestTLS(r)
+
+	// The user denied pairing with this SKI: reject it before the upgrade, so that its
+	// retries neither run into a SHIP handshake nor are reported as pairing requests.
+	if ski := requestSKI(r); ski != "" && h.isPairingDenied(ski) {
+		logging.Log().Debug("rejecting incoming connection, pairing was denied:", ski)
+		http.Error(w, "Pairing denied", http.StatusForbidden)
+		return
+	}
 
 	// Check connection limit before accepting new connections.
 	//

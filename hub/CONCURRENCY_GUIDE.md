@@ -30,7 +30,7 @@ The dial-state `mux` and the tracker `mutex` fields are leaves: no other lock is
 | `Hub.muxAnnouncements` | `hub.go:122` | `activeAnnouncements` |
 | `Hub.muxPairingListener` | `hub.go:114` | `activePairingListener`, `pairingCtx`/`pairingCancel` renewal in `Start()` |
 | `Hub.muxPairing` | `hub.go:110` | `pairingService`, `pairingConfig` |
-| `Hub.muxCon` | `hub.go:100` | `connections`, `connectionsInitiating`, `connectionsIncoming`, `parked`, `shutDown`, `maxConnections` |
+| `Hub.muxCon` | `hub.go:100` | `connections`, `connectionsInitiating`, `connectionsIncoming`, `parked`, `shutDown`, `maxConnections`, `deniedUntil` |
 | `Hub.muxTimers` | `hub.go:94` | `connectionDelayTimers` |
 | `Hub.muxConAttempt` | `hub.go:101` | `connectionAttemptCounter`, `connectionAttemptRunning` |
 | `Hub.muxReg` | `hub.go:102` | `remoteServices`, `autoaccept`, `ServiceDetails` connection state compare-and-set |
