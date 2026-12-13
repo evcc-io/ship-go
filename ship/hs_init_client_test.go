@@ -3,6 +3,7 @@ package ship
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/evcc-io/ship-go/mocks"
 	"github.com/evcc-io/ship-go/model"
@@ -158,4 +159,32 @@ func (s *InitClientSuite) Test_Start_WriteMessageError() {
 	// Verify state changed to error due to WriteMessageToWebsocketConnection failure
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
 	assert.Equal(s.T(), false, s.sut.handshakeTimerRunning)
+}
+
+// The peer's CMI reply can be read while the initial write is still in progress. It must be
+// handled, and the CMI timer must not replace the hello timer the reply started.
+func (s *InitClientSuite) Test_Start_ReplyBeforeWriteReturns() {
+	s.sut.setState(model.CmiStateInitStart, nil)
+
+	s.mockWSWrite.ExpectedCalls = nil
+	s.mockWSWrite.EXPECT().IsDataConnectionClosed().Return(false, nil).Maybe()
+	s.mockWSWrite.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Return().Maybe()
+	writes := 0
+	s.mockWSWrite.EXPECT().WriteMessageToWebsocketConnection(mock.Anything).
+		RunAndReturn(func([]byte) error {
+			// only the initial write is answered, the hello sent by the reply handling is not
+			if writes++; writes == 1 {
+				s.sut.HandleIncomingWebsocketMessage(model.ShipInit)
+			}
+			return nil
+		}).Times(2)
+
+	s.sut.handleState(false, nil)
+
+	assert.Equal(s.T(), model.SmeHelloStateReadyListen, s.sut.getState())
+
+	s.sut.handshakeTimerMux.Lock()
+	remaining := time.Until(s.sut.handshakeTimerDeadline)
+	s.sut.handshakeTimerMux.Unlock()
+	assert.InDelta(s.T(), getHelloInitTimeout().Seconds(), remaining.Seconds(), 1)
 }

@@ -14,11 +14,14 @@ func (c *ShipConnection) handshakeInit_cmiStateInitStart() {
 	case ShipRoleClient:
 		// CMI_STATE_CLIENT_SEND
 		c.setState(model.CmiStateClientSend, nil)
+		// The reply can be read before the write returns. Start waiting first, so the reply is
+		// handled and the CMI timer cannot replace the timer of the hello phase it starts.
+		c.setHandshakeTimer(timeoutTimerTypeWaitForReady, cmiTimeout)
+		c.setState(model.CmiStateClientWait, nil)
 		if err := c.dataWriter.WriteMessageToWebsocketConnection(model.ShipInit); err != nil {
 			c.endHandshakeWithError(err)
-			return
 		}
-		c.setState(model.CmiStateClientWait, nil)
+		return
 	case ShipRoleServer:
 		c.setState(model.CmiStateServerWait, nil)
 	}
