@@ -215,6 +215,8 @@ func (w *WebsocketConnection) IsAlive(timeout time.Duration) bool {
 
 func (w *WebsocketConnection) closeWithError(err error, reason string) {
 	logging.Log().Debug(w.remoteSki, reason, err)
+	// close the socket here: once the connection is marked closed, close() does nothing
+	w.shutdown(false)
 	w.setConnClosedError(err)
 	w.dataProcessing.ReportConnectionError(err)
 }
