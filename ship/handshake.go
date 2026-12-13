@@ -17,6 +17,12 @@ func (c *ShipConnection) handleShipMessage(timeout bool, message []byte) {
 		if err == nil && closeMsg.ConnectionClose.Phase != "" {
 			switch closeMsg.ConnectionClose.Phase {
 			case model.ConnectionClosePhaseTypeAnnounce:
+				// SHIP 13.4.7.1.1: the remote removed this node from its known devices. Reported as
+				// a rejection, so the application can tell it from a network loss; trust is kept.
+				if r := closeMsg.ConnectionClose.Reason; r != nil && *r == model.ConnectionCloseReasonTypeRemovedconnection {
+					c.infoProvider.HandleShipHandshakeStateUpdate(c.remoteSKI, model.ShipState{State: model.SmeHelloStateRejected})
+				}
+
 				// SHIP 13.4.7: Connection Termination Confirm
 				closeMessage := model.ConnectionClose{
 					ConnectionClose: model.ConnectionCloseType{
