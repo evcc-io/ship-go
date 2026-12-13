@@ -274,20 +274,17 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, serverName,
 	if remoteService.Fingerprint() == "" && validationResult.RemoteFingerprint != "" {
 		remoteService.SetFingerprint(validationResult.RemoteFingerprint)
 	}
-	// UnregisterRemoteService during the dial found no connection to close; merging
-	// would add the removed entry back and the handshake would trust it again.
-	h.muxReg.RLock()
-	registered := slices.Contains(h.remoteServices, remoteService)
-	h.muxReg.RUnlock()
-	if !registered {
-		h.safeClose(conn, "service was unregistered")
-		return nil
-	}
-
 	// Now that the cert has revealed the remote SKI and fingerprint, fold
 	// any other registry entry that matches by these identifiers — this
 	// prevents an orphan untrusted entry from shadowing the trusted one.
-	if merged, mergeErr := h.mergeOrAddService(remoteService); mergeErr == nil {
+	merged, mergeErr := h.mergeRegisteredService(remoteService)
+	// UnregisterRemoteService during the dial found no connection to close; merging
+	// would add the removed entry back and the handshake would trust it again.
+	if errors.Is(mergeErr, errServiceNotRegistered) {
+		h.safeClose(conn, "service was unregistered")
+		return nil
+	}
+	if mergeErr == nil {
 		remoteService = merged
 	} else {
 		logging.Log().Error("outgoing connection: identifier conflict during merge",

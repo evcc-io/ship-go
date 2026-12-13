@@ -1827,3 +1827,27 @@ func TestHandleShipHandshakeStateUpdate_RemoteServiceConnectedOnce(t *testing.T)
 		require.Equal(t, int32(1), connected.Load(), "iteration %d", i)
 	}
 }
+
+// A service removed between the lookup and the merge in ReportServiceShipID must stay removed.
+func (s *HubSuite) Test_ReportServiceShipID_UnregisterRace() {
+	for range 2000 {
+		service, err := api.NewServiceDetails(s.remoteSki, "", "")
+		require.NoError(s.T(), err)
+		require.True(s.T(), s.sut.addService(service))
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			s.sut.ReportServiceShipID(s.remoteSki, "test")
+		})
+		wg.Go(func() {
+			<-start
+			s.sut.removeServiceEntry(service)
+		})
+		close(start)
+		wg.Wait()
+
+		require.Nil(s.T(), s.sut.ServiceForIdentifier(s.remoteSki, ""), "the removed service must not be added back")
+	}
+}

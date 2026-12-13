@@ -246,6 +246,38 @@ func TestMergeOrAdd_Idempotent(t *testing.T) {
 	assert.Len(t, h.remoteServices, 1)
 }
 
+// An entry removed from the registry after its lookup is not added back.
+func TestMergeRegistered_RefusesRemovedEntry(t *testing.T) {
+	h := newMergeHub()
+	svc := mkSvc(t, "ski1", "", "")
+	require.True(t, h.addService(svc))
+
+	h.removeServiceEntry(svc)
+	svc.SetShipID("shipX")
+
+	got, err := h.mergeRegisteredService(svc)
+	assert.ErrorIs(t, err, errServiceNotRegistered)
+	assert.Nil(t, got)
+	assert.Empty(t, h.remoteServices)
+}
+
+// A still registered entry is merged like mergeOrAddService does.
+func TestMergeRegistered_MergesRegisteredEntry(t *testing.T) {
+	h := newMergeHub()
+	fpOnly := mkSvc(t, "", "FP1", "shipX")
+	fpOnly.SetTrusted(true)
+	svc := mkSvc(t, "ski1", "", "")
+	h.remoteServices = append(h.remoteServices, fpOnly, svc)
+
+	svc.SetFingerprint("FP1")
+
+	got, err := h.mergeRegisteredService(svc)
+	require.NoError(t, err)
+	assert.Same(t, fpOnly, got)
+	assert.Equal(t, "ski1", got.SKI())
+	assert.Len(t, h.remoteServices, 1)
+}
+
 // ---------------------------------------------------------------------------
 // addService (thin bool-returning wrapper)
 // ---------------------------------------------------------------------------
