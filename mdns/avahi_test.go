@@ -178,7 +178,7 @@ func (a *AvahiSuite) Test_Avahi() {
 
 	err = a.sut.processAddedService(testService, processMdnsEntry)
 	assert.Nil(a.T(), err)
-	assert.Equal(a.T(), "133742247331", a.sut.serviceElements["TestService-_ship._tcp-local-0-1"]["ski"])
+	assert.Equal(a.T(), "133742247331", a.sut.serviceElements["TestService-_ship._tcp-local-0-1"].elements["ski"])
 
 	a.sut.ifaceIndexes = []int32{avahi.InterfaceUnspec}
 	err = a.sut.processService(testService, false, processMdnsEntry)
@@ -411,7 +411,7 @@ func (a *AvahiSuite) Test_chanListener() {
 		shipPairingZeroConfServiceType, shipZeroConfDomain,
 		uint32(0)).Return(a.serviceBrowserMock, nil).Once()
 	// instance of a previous browser, e.g. before an avahi reconnect
-	a.sut.serviceElements["Stale-_ship._tcp-local-0-1"] = map[string]string{}
+	a.sut.serviceElements["Stale-_ship._tcp-local-0-1"] = avahiServiceInstance{}
 	available := a.sut.Start(api.PairingModeListener, true, cb)
 	assert.True(a.T(), available)
 	a.sut.muxEl.RLock()
