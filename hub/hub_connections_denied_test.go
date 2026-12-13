@@ -10,8 +10,10 @@ import (
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
+	"github.com/evcc-io/ship-go/mocks"
 	"github.com/evcc-io/ship-go/util"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,6 +30,8 @@ func TestServeHTTP_RejectsDeniedSKI(t *testing.T) {
 	ski, err := cert.SkiFromCertificate(leaf)
 	require.NoError(t, err)
 	ski = util.NormalizeSKI(ski)
+	fingerprint, err := cert.FingerprintFromCertificate(leaf)
+	require.NoError(t, err)
 	identity := api.NewServiceIdentity(ski, "", "")
 
 	serve := func() *httptest.ResponseRecorder {
@@ -37,6 +41,11 @@ func TestServeHTTP_RejectsDeniedSKI(t *testing.T) {
 		hub.ServeHTTP(w, req)
 		return w
 	}
+
+	onUpdate := func() {}
+	hub.hubReader.(*mocks.HubReaderInterface).EXPECT().
+		ServicePairingDetailUpdate(mock.AnythingOfType("api.ServiceIdentity"), mock.Anything).
+		Run(func(api.ServiceIdentity, *api.ConnectionStateDetail) { onUpdate() }).Maybe()
 
 	// not denied: the request gets as far as the websocket upgrade, which fails on the plain request
 	assert.Equal(t, http.StatusBadRequest, serve().Code)
@@ -69,4 +78,43 @@ func TestServeHTTP_RejectsDeniedSKI(t *testing.T) {
 	hub.muxCon.Lock()
 	assert.NotContains(t, hub.deniedUntil, ski)
 	hub.muxCon.Unlock()
+
+	// a service trusted by other means than RegisterRemoteService is not blocked
+	hub.CancelPairing(identity)
+	assert.Equal(t, http.StatusForbidden, serve().Code)
+	hub.ServiceForIdentifier(ski, "").SetTrusted(true)
+	assert.Equal(t, http.StatusBadRequest, serve().Code)
+	hub.muxCon.Lock()
+	assert.Contains(t, hub.deniedUntil, ski)
+	hub.muxCon.Unlock()
+
+	// the block is in place before the application is told about the denial
+	hub.muxCon.Lock()
+	delete(hub.deniedUntil, ski)
+	hub.muxCon.Unlock()
+	code := 0
+	onUpdate = func() { code = serve().Code }
+	hub.CancelPairing(identity)
+	assert.Equal(t, http.StatusForbidden, code)
+	onUpdate = func() {}
+
+	// expired entries of other SKIs are removed when a new block is recorded
+	hub.muxCon.Lock()
+	hub.deniedUntil["other"] = time.Now().Add(-time.Second)
+	hub.muxCon.Unlock()
+	hub.CancelPairing(identity)
+	hub.muxCon.Lock()
+	assert.NotContains(t, hub.deniedUntil, "other")
+	hub.muxCon.Unlock()
+
+	// also when the trusted entry has no SKI, as created by SHIP Pairing
+	hub.UnregisterRemoteService(identity)
+	hub.CancelPairing(identity)
+	assert.Equal(t, http.StatusForbidden, serve().Code)
+	trusted, err := api.NewServiceDetails("", fingerprint, "shipid")
+	require.NoError(t, err)
+	trusted.SetTrusted(true)
+	_, err = hub.mergeOrAddService(trusted)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, serve().Code)
 }

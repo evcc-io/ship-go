@@ -94,12 +94,13 @@ func requestSKI(r *http.Request) string {
 }
 
 // isPairingDenied reports whether incoming connections from the SKI are currently rejected.
-func (h *Hub) isPairingDenied(ski string) bool {
+// The fingerprint finds a trusted entry that has no SKI yet, as created by SHIP Pairing.
+func (h *Hub) isPairingDenied(ski, fingerprint string) bool {
 	// trust gained by other means than RegisterRemoteService, e.g. SHIP Pairing, wins
 	if h.IsAutoAcceptEnabled() {
 		return false
 	}
-	if service := h.ServiceForIdentifier(ski, ""); service != nil && service.Trusted() {
+	if service := h.ServiceForIdentifier(ski, fingerprint); service != nil && service.Trusted() {
 		return false
 	}
 
@@ -176,10 +177,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// The user denied pairing with this SKI: reject it before the upgrade, so that its
 	// retries neither run into a SHIP handshake nor are reported as pairing requests.
-	if ski := requestSKI(r); ski != "" && h.isPairingDenied(ski) {
-		logging.Log().Debug("rejecting incoming connection, pairing was denied:", ski)
-		http.Error(w, "Pairing denied", http.StatusForbidden)
-		return
+	if ski := requestSKI(r); ski != "" {
+		fingerprint, _ := cert.FingerprintFromCertificate(r.TLS.PeerCertificates[0])
+		if h.isPairingDenied(ski, fingerprint) {
+			logging.Log().Debug("rejecting incoming connection, pairing was denied:", ski)
+			http.Error(w, "Pairing denied", http.StatusForbidden)
+			return
+		}
 	}
 
 	// Check connection limit before accepting new connections.

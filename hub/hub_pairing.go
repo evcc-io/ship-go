@@ -251,25 +251,36 @@ func (h *Hub) DisconnectService(identity api.ServiceIdentity, reason string) {
 func (h *Hub) CancelPairing(identity api.ServiceIdentity) {
 	h.removeConnectionAttemptCounter(identity.SKI)
 
+	// Block the SKI first, so that a retry arriving while the handshake is aborted or
+	// the application is notified is already rejected.
+	ski := util.NormalizeSKI(identity.SKI)
+	service := h.ServiceFor(identity)
+	if service != nil {
+		ski = service.SKI()
+	}
+	if ski != "" {
+		now := time.Now()
+		h.muxCon.Lock()
+		for s, until := range h.deniedUntil {
+			if !now.Before(until) {
+				delete(h.deniedUntil, s)
+			}
+		}
+		h.deniedUntil[ski] = now.Add(pairingDeniedBlockDuration)
+		h.muxCon.Unlock()
+	}
+
 	// Convert ServiceIdentity to ServiceDetails for service-based lookup
 	serviceForLookup, _ := identity.ToServiceDetails()
 	if existingC := h.connectionForService(serviceForLookup); existingC != nil {
 		existingC.AbortPendingHandshake()
 	}
 
-	ski := util.NormalizeSKI(identity.SKI)
-	if service := h.ServiceFor(identity); service != nil {
-		ski = service.SKI()
+	if service != nil {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		service.SetTrusted(false)
 
 		h.hubReader.ServicePairingDetailUpdate(identity, service.ConnectionStateDetail())
-	}
-
-	if ski != "" {
-		h.muxCon.Lock()
-		h.deniedUntil[ski] = time.Now().Add(pairingDeniedBlockDuration)
-		h.muxCon.Unlock()
 	}
 }
 
