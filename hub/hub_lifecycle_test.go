@@ -116,6 +116,7 @@ func TestHub_Lifecycle_RestartRenewsPairingContext(t *testing.T) {
 
 	hubReader := mocks.NewMockHubReaderInterface(ctrl)
 	mdnsService := mocks.NewMockMdnsInterface(ctrl)
+	mdnsService.EXPECT().SetPort(gomock.Any()).AnyTimes()
 	mdnsService.EXPECT().Start(gomock.Any(), gomock.Any()).Return(nil).Times(2)
 	mdnsService.EXPECT().Shutdown().Times(2)
 

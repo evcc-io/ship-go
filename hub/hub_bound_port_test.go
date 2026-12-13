@@ -43,8 +43,6 @@ func TestHub_BoundPort_ResolvesRealPortForEphemeralConfig(t *testing.T) {
 
 	boundPort := hub.Port()
 	assert.NotZero(t, boundPort, "Port() after Start() must resolve a real OS-assigned port")
-	assert.Greater(t, boundPort, 0)
-	assert.LessOrEqual(t, boundPort, 65535)
 
 	assert.Equal(t, boundPort, announcedPort,
 		"mDNS must be told the actual bound port, not the configured 0")

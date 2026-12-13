@@ -64,6 +64,16 @@ func newTestHub(
 			ringBufferPersistence = NewTestRingBufferPersistence() // Simple test implementation
 		}
 	}
+	if port == 0 {
+		// with an OS-assigned port the hub passes the bound port to mDNS on Start()
+		switch m := mdns.(type) {
+		case *mocks.MockMdnsInterface:
+			m.EXPECT().SetPort(gomock.Any()).AnyTimes()
+		case *mocks.MdnsInterface:
+			m.EXPECT().SetPort(mock.Anything).Maybe()
+		}
+	}
+
 	return NewHub(hubReader, mdns, port, certificate, localService, pairingConfig, ringBufferPersistence)
 }
 
