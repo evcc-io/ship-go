@@ -500,3 +500,79 @@ func TestWriteErrorClosesSocket(t *testing.T) {
 	require.Eventually(t, fc.closed.Load, 5*time.Second, 10*time.Millisecond,
 		"socket must be closed after a write error")
 }
+
+// stalledConn lets a test make writes block until the socket is closed.
+type stalledConn struct {
+	net.Conn
+	stall  atomic.Bool
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *stalledConn) Write(b []byte) (int, error) {
+	if c.stall.Load() {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *stalledConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+// A write that is stalled when CloseDataConnection gives up on the flush fails once close()
+// closes the socket. That error comes from our own close: it must neither hold up close()
+// until the pump timeout nor be reported.
+func TestCloseDuringStalledWrite(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	var sc *stalledConn
+	dialer := websocket.Dialer{NetDial: func(network, addr string) (net.Conn, error) {
+		c, err := net.Dial(network, addr)
+		sc = &stalledConn{Conn: c, closed: make(chan struct{})}
+		return sc, err
+	}}
+	clientConn, resp, err := dialer.Dial(strings.ReplaceAll(server.URL, "http://", "ws://"), nil)
+	require.NoError(t, err)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+
+	sut := NewWebsocketConnection(clientConn, "test-ski")
+
+	var reports atomic.Int32
+	reader := mocks.NewWebsocketDataReaderInterface(t)
+	reader.EXPECT().HandleIncomingWebsocketMessage(mock.Anything).Maybe()
+	reader.EXPECT().ReportConnectionError(mock.Anything).Run(func(error) {
+		reports.Add(1)
+	}).Maybe()
+	sut.InitDataProcessing(reader)
+
+	sc.stall.Store(true)
+	require.NoError(t, sut.WriteMessageToWebsocketConnection([]byte{0x01, 0x00}))
+
+	start := time.Now()
+	sut.CloseDataConnection(4001, "close")
+	assert.Less(t, time.Since(start), flushTimeout+pumpsExitTimeout/2,
+		"close must not wait for the pump timeout")
+
+	select {
+	case <-sut.writeDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("write pump did not exit")
+	}
+	assert.Zero(t, reports.Load(), "an error caused by our own close must not be reported")
+}
