@@ -1249,7 +1249,7 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 
 	if withdraw && exists {
 		count := len(entry.Addresses)
-		entry.Addresses = slices.DeleteFunc(entry.Addresses, func(item net.IP) bool {
+		entry.Addresses = slices.DeleteFunc(slices.Clone(entry.Addresses), func(item net.IP) bool {
 			return slices.ContainsFunc(addresses, item.Equal)
 		})
 		if len(entry.Addresses) != count {

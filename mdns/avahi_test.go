@@ -774,3 +774,31 @@ func (a *AvahiSuite) discoverySnapshot() (*MdnsManager, func() map[string]*api.M
 		}
 	}
 }
+
+// the pairing handler removes its entry on any remove, so an instance that
+// leaves while another one still advertises the service must not be reported
+func (a *AvahiSuite) Test_RemovingAvahiPairingInstanceKeepsServiceUntilLastIsGone() {
+	a.sut.UpdateInterfaces(nil, []int32{1, 2})
+	first := avahiShipInstance("Pair", "1234", "192.0.2.1", 1)
+	second := avahiShipInstance("Pair", "1234", "192.0.2.2", 2)
+	first.Type, second.Type = shipPairingZeroConfServiceType, shipPairingZeroConfServiceType
+
+	var removes [][]net.IP
+	cb := func(elements map[string]string, name, host, service string, addresses []net.IP, port int, remove bool) {
+		if remove {
+			removes = append(removes, addresses)
+		}
+	}
+	for _, instance := range []avahi.Service{first, second} {
+		a.avahiMock.EXPECT().ResolveService(
+			instance.Interface, instance.Protocol, instance.Name, instance.Type, instance.Domain, int32(avahi.ProtoUnspec), uint32(0),
+		).Return(instance, nil).Once()
+		a.Require().NoError(a.sut.processService(avahiBrowseEvent(instance), false, cb))
+	}
+
+	a.Require().NoError(a.sut.processService(avahiBrowseEvent(first), true, cb))
+	a.Empty(removes, "interface 2 still advertises the pairing service")
+
+	a.Require().NoError(a.sut.processService(avahiBrowseEvent(second), true, cb))
+	a.Equal([][]net.IP{nil}, removes)
+}

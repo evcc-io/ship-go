@@ -494,8 +494,9 @@ func (a *AvahiProvider) processRemovedService(service avahi.Service, cb api.Mdns
 
 	if !remaining {
 		cb(instance.elements, service.Name, service.Host, service.Type, nil, -1, true)
-	} else if !addressInUse {
+	} else if !addressInUse && strings.EqualFold(service.Type, shipZeroConfServiceType) {
 		// the service stays, but is no longer reachable at the address of this instance
+		// only SHIP entries hold addresses, a pairing entry would be removed as a whole
 		cb(instance.elements, service.Name, service.Host, service.Type, []net.IP{instance.address}, -1, true)
 	}
 
