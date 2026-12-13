@@ -32,7 +32,7 @@ func TestHub_BoundPort_ResolvesRealPortForEphemeralConfig(t *testing.T) {
 	localService, err := api.NewServiceDetails("localSKI", "", "")
 	require.NoError(t, err)
 
-	hub, err := newTestHub(hubReader, mdnsService, 0, certificate, localService, nil)
+	hub, err := NewHub(hubReader, mdnsService, 0, certificate, localService, nil, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 0, hub.Port(), "Port() before Start() should reflect the configured port")

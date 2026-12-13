@@ -77,6 +77,7 @@ type MdnsInterface interface {
 
 	// SetPort updates the port announced via mDNS - e.g. once the websocket
 	// server resolves its actual bound port for a configured port of 0.
+	// Takes effect with the next announcement; call before Start.
 	SetPort(port int)
 
 	// DeviceBrand returns the device brand for QR code generation and mDNS announcements.

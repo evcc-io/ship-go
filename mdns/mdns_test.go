@@ -898,6 +898,32 @@ func (s *MdnsSuite) Test_AnnounceMdnsEntry_NoProvider() {
 	assert.Equal(s.T(), "cannot announce mDNS entry: no provider available (selection: 0)", err.Error())
 }
 
+// Test_SetPort_AnnouncesGivenPort: a manager built with port 0 cannot announce
+// until SetPort supplies the actual bound port, which is then the announced one.
+func (s *MdnsSuite) Test_SetPort_AnnouncesGivenPort() {
+	s.sut.Shutdown()
+
+	provider := mocks.NewMdnsProviderInterface(s.T())
+	provider.EXPECT().Shutdown().Maybe().Return()
+	provider.EXPECT().UnannounceService(mock.Anything).Maybe().Return(nil)
+	provider.EXPECT().AnnounceService(shipZeroConfServiceType, "serviceName", 4711, mock.Anything).Return("1", nil).Once()
+
+	s.sut = NewMDNS("testski", "brand", "model", "EnergyManagementSystem",
+		"12345",
+		[]api.DeviceCategoryType{api.DeviceCategoryTypeEnergyManagementSystem},
+		"shipid", "serviceName",
+		0, nil, MdnsProviderSelectionAll)
+	s.sut.SetMdnsProvider(provider)
+
+	err := s.sut.AnnounceMdnsEntry()
+	assert.NotNil(s.T(), err)
+	assert.Contains(s.T(), err.Error(), "invalid port 0")
+
+	s.sut.SetPort(4711)
+
+	assert.Nil(s.T(), s.sut.AnnounceMdnsEntry())
+}
+
 func (s *MdnsSuite) Test_UnannounceMdnsEntry_InvalidInstanceID() {
 	err := s.sut.Start(api.PairingModeBoth, s.mdnsSearch)
 	assert.Nil(s.T(), err)
