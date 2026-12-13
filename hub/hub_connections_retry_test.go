@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -189,4 +190,56 @@ func (s *HubConnectionsRetrySuite) Test_RegisterUnregister_ResetRetryStateForRaw
 	s.sut.RegisterRemoteService(api.ServiceIdentity{SKI: rawSKI})
 	_, exists = s.sut.getCurrentConnectionAttemptCounter(ski)
 	assert.False(s.T(), exists, "register must reset the counter of the normalized SKI")
+}
+
+// A delay timer can fire before coordinateConnectionInitations gets to store it. Its callback
+// has then cleared the attempt flag already, and a later attempt may have stored its own timer.
+// Storing the fired timer must leave that newer timer alone: stopping it would leave the attempt
+// flag set with nothing left to clear it.
+func (s *HubConnectionsRetrySuite) Test_StoreConnectionDelayTimer_FiredTimerKeepsNewer() {
+	fired := newConnectionDelayTimer(0, func() {})
+	assert.Eventually(s.T(), fired.fired.Load, time.Second, time.Millisecond)
+
+	// the newer attempt
+	s.sut.setConnectionAttemptRunning(s.remoteSki, true)
+	newer := newConnectionDelayTimer(time.Minute, func() {})
+	s.sut.storeConnectionDelayTimer(s.remoteSki, newer)
+
+	s.sut.storeConnectionDelayTimer(s.remoteSki, fired)
+
+	s.sut.muxTimers.Lock()
+	stored := s.sut.connectionDelayTimers[s.remoteSki]
+	s.sut.muxTimers.Unlock()
+	assert.Same(s.T(), newer, stored, "the pending timer of the newer attempt must stay stored")
+
+	// cancelling only clears the flag when it stopped a pending timer
+	s.sut.cancelConnectionDelayTimer(s.remoteSki)
+	assert.False(s.T(), s.sut.isConnectionAttemptRunning(s.remoteSki),
+		"the newer timer was stopped, nothing clears the attempt flag any more")
+}
+
+// Checking and setting the attempt flag must be one step, otherwise concurrent mDNS reports
+// start several attempts for one SKI and each one raises the delay counter.
+func (s *HubConnectionsRetrySuite) Test_CoordinateConnectionInitations_Concurrent() {
+	ski := "concurrentski"
+	service, err := api.NewServiceDetails(ski, "", "")
+	assert.NoError(s.T(), err)
+	_, err = s.sut.mergeOrAddService(service)
+	assert.NoError(s.T(), err)
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 50 {
+		wg.Go(func() {
+			<-start
+			s.sut.coordinateConnectionInitations(ski, &api.MdnsEntry{Ski: ski})
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	counter, exists := s.sut.getCurrentConnectionAttemptCounter(ski)
+	s.sut.cancelConnectionDelayTimer(ski)
+	assert.True(s.T(), exists)
+	assert.Equal(s.T(), 0, counter, "only one attempt may be started")
 }
