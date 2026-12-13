@@ -410,7 +410,6 @@ For complete examples, see:
 For complete details, see [Specification Compliance](docs/SPEC_COMPLIANCE.md) (95% compliance).
 
 **Key deviations from SHIP TS 1.0.1:**
-- **Double connection handling** - Uses "connection initiator" logic instead of "most recent" (SHIP 12.2.2)
 - **PIN Verification** - Only supports "none" PIN state (SHIP 13.4.4.3.5.1)
 - **Access Methods** - Basic implementation only (SHIP 13.4.6)
 - **TLS Fragment Control** - Uses standard TLS record sizes (Go crypto/tls limitation)

@@ -70,7 +70,7 @@ device.local. 300 IN TXT "ski=a1b2c3d4e5f6..."
 
 - ✅ Connection establishment
 - ✅ Connection termination
-- ⚠️ **Deviation**: Double connection handling (see Section 12.2.2)
+- ✅ Double connection handling (Section 12.2.2)
 - ✅ Connection state management
 - ➕ **Enhancement**: Exponential backoff reconnection
 
@@ -203,22 +203,7 @@ accessMethods := model.AccessMethodsType{
 
 ## Critical Deviations
 
-### 1. Double Connection Prevention (Section 12.2.2)
-**Risk Level**: HIGH
-
-**Spec Requirement**:
-> "Keep the most recent connection"
-
-**ship-go Implementation**:
-- Uses "connection initiator" logic
-- Higher SKI wins for its initiated connection
-- Deterministic behavior, no race conditions
-
-**Interoperability Impact**:
-- May cause connection drops with strict spec implementations
-- Both approaches prevent double connections effectively
-
-### 2. PIN Verification (Section 13.4.4.3)
+### 1. PIN Verification (Section 13.4.4.3)
 **Risk Level**: MEDIUM
 
 **Limitation**:
@@ -229,7 +214,7 @@ accessMethods := model.AccessMethodsType{
 - User verification modes provide adequate security
 - Suitable for local network deployments
 
-### 3. TLS Fragment Size (Section 9.2)
+### 2. TLS Fragment Size (Section 9.2)
 **Risk Level**: VERY LOW
 
 **Technical Limitation**:
@@ -322,13 +307,13 @@ ship-go has been tested with:
 - **Status**: Compatible with target devices
 
 **Issue**: Double connection handling
-- **Solution**: Deterministic behavior prevents loops
-- **Status**: Stable operation confirmed
+- **Solution**: Resolved as specified in SHIP 12.2.2
+- **Status**: Covered by unit tests
 
 ### 3. Interoperability Guidelines
 
 **For Device Manufacturers**:
-- Test with ship-go's connection initiator logic
+- Resolve double connections as specified in SHIP 12.2.2
 - Support "none" PIN state for local network use
 - Handle standard TLS record sizes (up to 16KB)
 
@@ -443,9 +428,8 @@ ship-go provides a **production-ready SHIP TS 1.0.1 implementation** with:
 
 The documented deviations are either:
 1. **Platform limitations** (TLS fragment size)
-2. **Practical engineering decisions** (double connection handling)
-3. **Optional features** (UTF16 support, PIN verification)
-4. **Simplified implementations** (access methods)
+2. **Optional features** (UTF16 support, PIN verification)
+3. **Simplified implementations** (access methods)
 
 For production use, ship-go provides a solid foundation for SHIP protocol implementation while maintaining practical operability and strong security posture.
 

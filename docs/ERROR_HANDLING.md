@@ -64,21 +64,15 @@ func (h *MyHubReader) AllowWaitingForTrust(ski string) bool {
 ### "double connection detected"
 
 **Cause**: Two simultaneous connections to same device (SHIP Section 12.2.2)
-- Normal behavior during reconnection
-- ship-go uses "higher SKI wins" logic (deviates from spec)
+- Normal behavior when both devices connect at the same time, or during reconnection
+- Resolved as specified: the device with the bigger SKI keeps the most recent connection, the device with the smaller SKI waits up to 3 seconds for it to do so
 
 **Solutions**: 
 - This is expected behavior, not an error
 - One connection will be automatically closed
-- Monitor which connection is kept
+- On the device with the smaller SKI, `RemoteServiceDisconnected` can be reported when the remaining connection takes over
 
-**Code pattern**:
-```go
-func (h *MyHubReader) RemoteSKIDisconnected(ski string) {
-    // Connection may reconnect automatically
-    log.Printf("Device %s disconnected (may be due to double connection)", ski)
-}
-```
+See [Connection Lifecycle](CONNECTION_LIFECYCLE.md#double-connection-prevention) for details.
 
 ---
 

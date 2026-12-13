@@ -138,33 +138,20 @@ hub.RegisterRemoteService(ski, shipID) // Re-adds to paired devices
 
 ## Double Connection Prevention
 
-### ship-go's Approach
+Two devices that discover each other at the same time can each open a connection to the other. ship-go resolves this as specified in SHIP 12.2.2. Which device opened a connection does not matter.
 
-ship-go deviates from SHIP specification for practical reasons:
+### Device with the bigger SKI
 
-**SHIP Spec**: Keep "most recent" connection (problematic in distributed systems)  
-**ship-go**: Use "connection initiator" logic based on SKI comparison
+- Keeps the most recent connection and closes the others.
+- An incoming connection retires an outgoing connection attempt to the same device that is still in flight. This is checked during the TLS handshake.
+- A new connection replaces a registered one. If the SHIP handshake of the older connection was complete, it is closed with a connection termination announce (SHIP 13.4.7), otherwise with a websocket close frame.
+- `RemoteServiceDisconnected` is not called for the replaced connection.
 
-### Prevention Algorithm
+### Device with the smaller SKI
 
-```go
-func determineConnectionToKeep(localSKI, remoteSKI string, incomingRequest bool) bool {
-    if incomingRequest {
-        // For incoming connections: keep if remote SKI is higher
-        return remoteSKI > localSKI
-    } else {
-        // For outgoing connections: keep if local SKI is higher
-        return localSKI > remoteSKI
-    }
-}
-```
-
-### Result
-
-- **Higher SKI device**: Keeps its outgoing connection
-- **Lower SKI device**: Accepts incoming connection from higher SKI
-- **Deterministic**: No race conditions or timing dependencies
-- **Symmetric**: Both devices reach same decision
+- Keeps the registered connection and holds the new one back. The SHIP handshake of the new connection is not started.
+- When the other device closes the registered connection, the held back connection takes over. `RemoteServiceDisconnected` is called for the closed connection before the new one starts its handshake.
+- If the other device has not closed a connection after 3 seconds, the registered connection is checked with a websocket ping. If it answers, the held back connection is closed. If not, the registered connection is closed and the held back one takes over.
 
 ### Example
 
@@ -173,8 +160,8 @@ Device A (SKI: a1b2c3...)  ←→  Device B (SKI: f9e8d7...)
 ```
 
 Since B's SKI > A's SKI:
-- **Device A**: Accepts incoming connection from B, drops its outgoing attempt
-- **Device B**: Keeps its outgoing connection to A, rejects incoming from A
+- **Device B**: Keeps the connection that was established last, closes the other one
+- **Device A**: Holds the second connection back until B has closed one of the two
 
 ## Resource Management
 
@@ -467,8 +454,8 @@ Queued → Initiated → Error → Queued (retry)
 
 **Double Connection**:
 ```
-Device A: Initiated → Error (connection closed by higher SKI)
-Device B: ReceivedPairingRequest → InProgress → Completed
+Kept connection:   InProgress → Completed
+Other connection:  closed, see "Double Connection Prevention"
 ```
 
 ### Debug Connection State
