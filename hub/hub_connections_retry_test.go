@@ -215,31 +215,44 @@ func (s *HubConnectionsRetrySuite) Test_StoreConnectionDelayTimer_FiredTimerKeep
 	// cancelling only clears the flag when it stopped a pending timer
 	s.sut.cancelConnectionDelayTimer(s.remoteSki)
 	assert.False(s.T(), s.sut.isConnectionAttemptRunning(s.remoteSki),
-		"the newer timer was stopped, nothing clears the attempt flag any more")
+		"cancel must clear the attempt flag: the newer timer must still be pending")
 }
 
 // Checking and setting the attempt flag must be one step, otherwise concurrent mDNS reports
 // start several attempts for one SKI and each one raises the delay counter.
+// The race is rare per round, so the round is repeated with the SKI reset in between.
 func (s *HubConnectionsRetrySuite) Test_CoordinateConnectionInitations_Concurrent() {
+	// keep the delay timers from firing during the test: a fired timer clears the attempt
+	// flag and allows a second, legitimate attempt. Two entries, as the counter is clamped
+	// to len-1.
+	ranges := connectionInitiationDelayTimeRanges
+	connectionInitiationDelayTimeRanges = []connectionInitiationDelayTimeRange{{min: 60, max: 61}, {min: 60, max: 61}}
+	defer func() { connectionInitiationDelayTimeRanges = ranges }()
+
 	ski := "concurrentski"
 	service, err := api.NewServiceDetails(ski, "", "")
 	assert.NoError(s.T(), err)
 	_, err = s.sut.mergeOrAddService(service)
 	assert.NoError(s.T(), err)
 
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	for range 50 {
-		wg.Go(func() {
-			<-start
-			s.sut.coordinateConnectionInitations(ski, &api.MdnsEntry{Ski: ski})
-		})
-	}
-	close(start)
-	wg.Wait()
+	for range 20000 {
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 10 {
+			wg.Go(func() {
+				<-start
+				s.sut.coordinateConnectionInitations(ski, &api.MdnsEntry{Ski: ski})
+			})
+		}
+		close(start)
+		wg.Wait()
 
-	counter, exists := s.sut.getCurrentConnectionAttemptCounter(ski)
-	s.sut.cancelConnectionDelayTimer(ski)
-	assert.True(s.T(), exists)
-	assert.Equal(s.T(), 0, counter, "only one attempt may be started")
+		counter, exists := s.sut.getCurrentConnectionAttemptCounter(ski)
+		s.sut.cancelConnectionDelayTimer(ski)
+		s.sut.removeConnectionAttemptCounter(ski)
+		if !assert.True(s.T(), exists) ||
+			!assert.Equal(s.T(), 0, counter, "only one attempt may be started") {
+			return
+		}
+	}
 }
