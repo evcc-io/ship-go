@@ -22,6 +22,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
 )
@@ -282,4 +283,23 @@ func TestServeHTTP_ConnectionLimitCountsInflightDial(t *testing.T) {
 	}
 
 	assert.LessOrEqual(t, dut.connectionCount(), 1, "maxConnections must not be exceeded")
+}
+
+// Unauthenticated peers holding every slot must not lock out a trusted peer.
+func TestServeHTTP_ConnectionLimitExemptsTrustedPeer(t *testing.T) {
+	dutCert, toolCert := certsBySkiOrder(t)
+	otherCert, err := cert.CreateCertificate("unit", "org", "DE", "other")
+	require.NoError(t, err)
+
+	tool := newTestTool(t, newDcEventLog(), toolCert, policyPassive)
+	other := newTestTool(t, newDcEventLog(), otherCert, policyPassive)
+	dut := newDUT(t, dutCert)
+	dut.SetMaxConnections(1)
+	dut.trust(t, tool.ski)
+
+	_, err = other.dialDUT(dut.port, 0)
+	require.NoError(t, err, "the untrusted peer takes the only slot")
+
+	_, err = tool.dialDUT(dut.port, 0)
+	assert.NoError(t, err, "the trusted peer must not be rejected")
 }
