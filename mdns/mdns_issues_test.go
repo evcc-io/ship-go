@@ -811,3 +811,56 @@ func (s *IssuesSuite) Test_ShutdownWaitsForRunningAnnouncement() {
 	assert.False(s.T(), shutdownDuringAnnounce.Load(), "provider was shut down during an announcement")
 	assert.Error(s.T(), sut.AnnounceMdnsEntry(), "no announcement after Shutdown()")
 }
+
+// Shutdown() that runs while Start() is still starting the provider must wait for it:
+// otherwise the provider keeps running, or the manager stays started without a provider.
+func (s *IssuesSuite) Test_ShutdownWaitsForRunningStart() {
+	startStarted := make(chan struct{})
+	startBlock := make(chan struct{})
+	var starting, shutdownDuringStart atomic.Bool
+
+	provider := mocks.NewMdnsProviderInterface(s.T())
+	provider.On("Start", mock.Anything, mock.Anything, mock.Anything).
+		Run(func(mock.Arguments) {
+			starting.Store(true)
+			close(startStarted)
+			<-startBlock
+			starting.Store(false)
+		}).Return(true).Once()
+	provider.On("AnnounceService", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("1", nil).Once()
+	provider.On("UnannounceService", "1").Return(nil).Once()
+	provider.On("Shutdown").Run(func(mock.Arguments) {
+		if starting.Load() {
+			shutdownDuringStart.Store(true)
+		}
+	}).Return().Once()
+
+	sut := NewMDNS("test", "brand", "model", "type", "serial",
+		[]api.DeviceCategoryType{api.DeviceCategoryTypeEnergyManagementSystem},
+		"shipid", "serviceName", 4729, nil, MdnsProviderSelectionTestSetup)
+	sut.SetMdnsProvider(provider)
+
+	startDone := make(chan error, 1)
+	go func() { startDone <- sut.Start(api.PairingModeBoth, nil) }()
+	<-startStarted
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		sut.Shutdown()
+		close(shutdownDone)
+	}()
+
+	select {
+	case <-shutdownDone:
+		s.Fail("Shutdown() returned while Start() was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(startBlock)
+
+	assert.NoError(s.T(), <-startDone)
+	<-shutdownDone
+
+	assert.False(s.T(), shutdownDuringStart.Load(), "provider was shut down while it was starting")
+	assert.False(s.T(), sut.isStarted.Load(), "manager is started after Shutdown()")
+	assert.Nil(s.T(), sut.provider(), "provider is kept after Shutdown()")
+}

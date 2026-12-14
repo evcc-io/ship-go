@@ -133,7 +133,7 @@ type MdnsManager struct {
 	providerSelection MdnsProviderSelection
 
 	// Track if the manager has been started to prevent redundant operations
-	isStarted bool
+	isStarted atomic.Bool
 
 	// Unique instance ID retrieved from the ship service announcement
 	instanceID string
@@ -333,13 +333,17 @@ func (m *MdnsManager) setProvider(provider api.MdnsProviderInterface) {
 }
 
 func (m *MdnsManager) Start(pairingMode api.PairingMode, cb api.MdnsReportInterface) error {
+	// a Shutdown either runs before Start or sees its complete result
+	m.shutdownMux.Lock()
+	defer m.shutdownMux.Unlock()
+
 	// Always update the callback, even on subsequent calls
 	m.setReportInterface(cb)
 
 	m.pairingMode = pairingMode
 
 	// Check if already started to avoid duplicate initialization
-	if m.isStarted {
+	if m.isStarted.Load() {
 		// on subsequent calls, just make sure mDNS announcement is active
 		if err := m.AnnounceMdnsEntry(); err != nil {
 			return err
@@ -397,7 +401,7 @@ func (m *MdnsManager) Start(pairingMode api.PairingMode, cb api.MdnsReportInterf
 	// The application using this library is responsible for calling Shutdown()
 	// when appropriate (e.g., on SIGINT/SIGTERM)
 
-	m.isStarted = true
+	m.isStarted.Store(true)
 
 	// Only announce if we have interfaces available
 	if ifaces != nil || ifaceIndexes != nil {
@@ -715,7 +719,7 @@ func (m *MdnsManager) Shutdown() {
 	m.mux.Unlock()
 
 	// Reset the start state to allow restarting after shutdown
-	m.isStarted = false
+	m.isStarted.Store(false)
 	// Always reset announced state so a subsequent Start() begins clean,
 	// even if UnannounceMdnsEntry above panicked before clearing it.
 	m.setIsServiceAnnounce(false)
@@ -1563,7 +1567,7 @@ func (m *MdnsManager) SearchPairingServices(callback func(*api.ShipPairingTXT) b
 
 	// Ensure the mDNS manager is started
 	// If not started, we need to start it to begin browsing
-	if !m.isStarted {
+	if !m.isStarted.Load() {
 		// SearchPairingServices requires a provider to be available
 		// The caller should have called Start() first
 		return fmt.Errorf("mDNS manager not started: call Start() before SearchPairingServices")
@@ -1595,7 +1599,7 @@ func (m *MdnsManager) SearchPairingServices(callback func(*api.ShipPairingTXT) b
 // network operation (implements MdnsPairingInterface)
 func (m *MdnsManager) RequestPairingEntries() (map[string]*api.ShipPairingTXT, error) {
 	// Ensure the mDNS manager is started
-	if !m.isStarted {
+	if !m.isStarted.Load() {
 		return nil, fmt.Errorf("mDNS manager not started: call Start() before RequestPairingEntries")
 	}
 
