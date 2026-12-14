@@ -2,8 +2,13 @@ package ship
 
 import (
 	"errors"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/evcc-io/ship-go/api"
+	"github.com/evcc-io/ship-go/mocks"
 	"github.com/evcc-io/ship-go/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -32,6 +37,15 @@ func (s *ConnectionSerializationSuite) setupCustomMocks() {
 	s.infoProvider.EXPECT().HandleShipHandshakeStateUpdate(mock.Anything, mock.Anything).Return().Maybe()
 	s.infoProvider.EXPECT().IsRemoteServiceForSKIPaired(mock.Anything).Return(false).Maybe()
 	s.infoProvider.EXPECT().AllowWaitingForTrust(mock.Anything).Return(false).Maybe()
+}
+
+// sendSpineData closes the connection in a goroutine of its own; synctest.Test returns once that
+// goroutine has finished.
+func (s *ConnectionSerializationSuite) sendSpineDataAndWaitForClose(data []byte) (err error) {
+	synctest.Test(s.T(), func(*testing.T) {
+		err = s.sut.sendSpineData(data)
+	})
+	return err
 }
 
 func (s *ConnectionSerializationSuite) TestTransformSpineDataIntoShipJson() {
@@ -98,7 +112,7 @@ func (s *ConnectionSerializationSuite) TestSendSpineData_ConnectionClosed() {
 	// Expect HandleConnectionClosed to be called when connection is closed
 	s.infoProvider.EXPECT().HandleConnectionClosed(s.sut, false).Return().Once()
 
-	err := s.sut.sendSpineData(spineData)
+	err := s.sendSpineDataAndWaitForClose(spineData)
 	// When connection is closed but no error from IsDataConnectionClosed, sendSpineData returns nil
 	assert.NoError(s.T(), err)
 
@@ -121,7 +135,7 @@ func (s *ConnectionSerializationSuite) TestSendSpineData_ConnectionClosedWithErr
 	// Expect HandleConnectionClosed to be called when connection is closed
 	s.infoProvider.EXPECT().HandleConnectionClosed(s.sut, false).Return().Once()
 
-	err := s.sut.sendSpineData(spineData)
+	err := s.sendSpineDataAndWaitForClose(spineData)
 	assert.Error(s.T(), err)
 	assert.Equal(s.T(), closedErr, err)
 
@@ -147,7 +161,7 @@ func (s *ConnectionSerializationSuite) TestSendSpineData_WriteError() {
 	// a failed write must tear down the connection so the SKI is freed for reconnect
 	s.infoProvider.EXPECT().HandleConnectionClosed(s.sut, false).Return().Once()
 
-	err := s.sut.sendSpineData(spineData)
+	err := s.sendSpineDataAndWaitForClose(spineData)
 	assert.Error(s.T(), err)
 	assert.Equal(s.T(), expectedErr, err)
 }
@@ -248,4 +262,84 @@ func (s *ConnectionSerializationSuite) TestShipMessage_JsonIntoEEBUSJsonError() 
 	result, err := s.sut.shipMessage(model.MsgTypeControl, badModel)
 	assert.Error(s.T(), err)
 	assert.Nil(s.T(), result)
+}
+
+// A SPINE write that finds the connection closed, or fails, must not wait for the close:
+// the writer may hold a lock that the close report (HandleConnectionClosed) needs, whether
+// another goroutine is already closing or the write starts the close itself.
+func TestSendSpineData_DoesNotWaitForClose(t *testing.T) {
+	closedErr := errors.New("connection closed")
+	writeErr := errors.New("write failed")
+
+	for _, tc := range []struct {
+		name         string
+		closeRunning bool
+		expectWriter func(*mocks.WebsocketDataWriterInterface)
+		err          error
+	}{
+		{"closed, close running", true, func(w *mocks.WebsocketDataWriterInterface) {
+			w.EXPECT().IsDataConnectionClosed().Return(true, closedErr)
+		}, closedErr},
+		{"closed, no close running", false, func(w *mocks.WebsocketDataWriterInterface) {
+			w.EXPECT().IsDataConnectionClosed().Return(true, closedErr)
+		}, closedErr},
+		{"write error, close running", true, func(w *mocks.WebsocketDataWriterInterface) {
+			w.EXPECT().IsDataConnectionClosed().Return(false, nil)
+			w.EXPECT().WriteMessageToWebsocketConnection(mock.Anything).Return(writeErr)
+		}, writeErr},
+		{"write error, no close running", false, func(w *mocks.WebsocketDataWriterInterface) {
+			w.EXPECT().IsDataConnectionClosed().Return(false, nil)
+			w.EXPECT().WriteMessageToWebsocketConnection(mock.Anything).Return(writeErr)
+		}, writeErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// no AssertExpectations: it would read the connection while the close goroutine
+			// started by sendSpineData may still be running
+			infoProvider := new(mocks.ShipConnectionInfoProviderInterface)
+			dataWriter := new(mocks.WebsocketDataWriterInterface)
+
+			var callerLock sync.Mutex
+			closing := make(chan struct{})
+			reported := make(chan struct{})
+
+			dataWriter.EXPECT().InitDataProcessing(mock.Anything).Return()
+			dataWriter.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Return()
+			tc.expectWriter(dataWriter)
+			infoProvider.EXPECT().HandleConnectionClosed(mock.Anything, mock.Anything).Run(func(api.ShipConnectionInterface, bool) {
+				close(closing)
+				callerLock.Lock()
+				defer callerLock.Unlock()
+				close(reported)
+			})
+
+			sut := NewConnectionHandler(infoProvider, dataWriter, ShipRoleClient, "LocalShipID", "RemoveDevice", "RemoteShipID")
+
+			callerLock.Lock()
+
+			if tc.closeRunning {
+				go sut.CloseConnection(false, 0, "")
+				<-closing
+			}
+
+			written := make(chan error, 1)
+			go func() {
+				written <- sut.sendSpineData([]byte(`{"datagram":{"header":{},"payload":{"cmd":[]}}}`))
+			}()
+
+			select {
+			case err := <-written:
+				assert.Equal(t, tc.err, err)
+			case <-time.After(time.Second):
+				assert.Fail(t, "sendSpineData waits for CloseConnection")
+			}
+
+			callerLock.Unlock()
+
+			select {
+			case <-reported:
+			case <-time.After(time.Second):
+				assert.Fail(t, "connection close was not reported")
+			}
+		})
+	}
 }
