@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1242,6 +1243,10 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 		return
 	}
 
+	// a remove that names addresses only withdraws these, the service stays
+	// available on its other addresses (avahi reports an instance per interface)
+	withdraw := remove && len(addresses) > 0
+
 	// remove IPv6 local link addresses
 	var newAddresses []net.IP
 	for _, address := range addresses {
@@ -1286,7 +1291,18 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 
 	entry, exists := m.mdnsEntry(serviceName)
 
-	if remove && exists {
+	if withdraw && exists {
+		count := len(entry.Addresses)
+		entry.Addresses = slices.DeleteFunc(slices.Clone(entry.Addresses), func(item net.IP) bool {
+			return slices.ContainsFunc(addresses, item.Equal)
+		})
+		if len(entry.Addresses) != count {
+			updated = true
+			m.setMdnsEntry(serviceName, entry)
+
+			logging.Log().Debug("mdns: withdraw - ski:", ski, "name:", serviceName, "addresses:", addresses)
+		}
+	} else if remove && exists {
 		updated = true
 		// remove
 		// the provider reports a remove only once the service is gone on all interfaces

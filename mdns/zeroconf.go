@@ -314,8 +314,8 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 				continue
 			}
 
-			addresses := service.AddrIPv4
-			cb(elements, service.Instance, service.HostName, service.Service, addresses, service.Port, true)
+			// no addresses: the service is gone, not only some of its addresses
+			cb(elements, service.Instance, service.HostName, service.Service, nil, service.Port, true)
 
 		case service := <-zcEntries:
 			// Zeroconf has issues with merging mDNS data and sometimes reports incomplete records
