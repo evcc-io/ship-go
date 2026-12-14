@@ -125,6 +125,7 @@ func (s *HelloSuite) Test_ReadyListen_Init() {
 	assert.Equal(s.T(), true, s.sut.getHandshakeTimerRunning())
 }
 
+// TC_SHIP_HELLO_001: DUT processes a valid "ready" hello and proceeds into the protocol handshake.
 func (s *HelloSuite) Test_ReadyListen_Ok() {
 	s.sut.setState(model.SmeHelloStateReadyInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStateReadyListen, nil)
@@ -145,6 +146,7 @@ func (s *HelloSuite) Test_ReadyListen_Ok() {
 	assert.Equal(s.T(), model.SmeProtHStateServerListenProposal, s.sut.getState())
 }
 
+// TC_SHIP_HELLO_003: DUT aborts hello when the Wait-For-Ready timer expires (timeout).
 func (s *HelloSuite) Test_ReadyListen_Timeout() {
 	s.sut.setState(model.SmeHelloStateReadyInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStateReadyListen, nil)
@@ -156,6 +158,7 @@ func (s *HelloSuite) Test_ReadyListen_Timeout() {
 	assert.NotNil(s.T(), s.lastMessage())
 }
 
+// TC_SHIP_HELLO_004: DUT ignores a "pending" update without prolongationRequest while in "ready" state.
 func (s *HelloSuite) Test_ReadyListen_Ignore() {
 	s.sut.setState(model.SmeHelloStateReadyInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStateReadyListen, nil)
@@ -240,7 +243,7 @@ func (s *HelloSuite) assertAnnouncedWaiting(remaining time.Duration) {
 	}
 }
 
-// SHIP 13.4.4.1.3: an accepted prolongation request increases the Wait-For-Ready-Timer by
+// TC_SHIP_HELLO_002 / SHIP 13.4.4.1.3: an accepted prolongation request increases the Wait-For-Ready-Timer by
 // T_hello_inc, the first two requests are accepted even when sent back to back, and each update
 // announces the time left
 func (s *HelloSuite) Test_ReadyListen_Prolongation_IncreasesTimer() {

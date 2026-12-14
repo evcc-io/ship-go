@@ -116,6 +116,7 @@ func (s *PinSuite) Test_CheckListen_Failure() {
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
 }
 
+// TC_SHIP_PIN_001: DUT accepts pin state "none" and advances to the access-methods request.
 func (s *PinSuite) Test_CheckListen_None() {
 	reader := mocks.NewShipConnectionDataReaderInterface(s.T())
 	s.mockShipInfo.EXPECT().SetupRemoteService(mock.Anything, mock.Anything).Return(reader)
