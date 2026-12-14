@@ -177,7 +177,9 @@ type MdnsPairingInterface interface {
 //   - serviceType: The service type (e.g., "_ship._tcp", "_shippairing._tcp")
 //   - addresses: List of IP addresses where the service can be reached
 //   - port: The TCP port number where the service is listening
-//   - remove: true if the service was removed, false if discovered/updated
+//   - remove: true if the service was removed, false if discovered/updated.
+//     A remove of a "_ship._tcp" service that names addresses only withdraws these
+//     addresses, a remove without addresses removes the service.
 //
 // This callback is called asynchronously from network discovery threads and should
 // handle the information efficiently without blocking.

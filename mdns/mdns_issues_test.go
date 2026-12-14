@@ -755,3 +755,59 @@ func (s *IssuesSuite) Test_AvahiAnnounceDoesNotDeadlockChanListener() {
 		t.Fatal("deadlock (#78): chanListener is blocked on a.mux while AnnounceService waits for its D-Bus reply")
 	}
 }
+
+// A connection that closes while the hub shuts down announces the service
+// concurrently with Shutdown(). Shutdown() must not shut the provider down or
+// drop it while that announcement is still using it.
+func (s *IssuesSuite) Test_ShutdownWaitsForRunningAnnouncement() {
+	announceStarted := make(chan struct{})
+	announceBlock := make(chan struct{})
+	var announcing, shutdownDuringAnnounce atomic.Bool
+
+	provider := mocks.NewMdnsProviderInterface(s.T())
+	provider.On("Start", mock.Anything, mock.Anything, mock.Anything).Return(true)
+	provider.On("AnnounceService", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(mock.Arguments) {
+			announcing.Store(true)
+			close(announceStarted)
+			<-announceBlock
+			announcing.Store(false)
+		}).Return("1", nil).Once()
+	provider.On("UnannounceService", "1").Return(nil).Once()
+	provider.On("Shutdown").Run(func(mock.Arguments) {
+		if announcing.Load() {
+			shutdownDuringAnnounce.Store(true)
+		}
+	}).Return().Once()
+
+	// no port: Start() cannot announce, so the announcement below is the first one
+	sut := NewMDNS("test", "brand", "model", "type", "serial",
+		[]api.DeviceCategoryType{api.DeviceCategoryTypeEnergyManagementSystem},
+		"shipid", "serviceName", 0, nil, MdnsProviderSelectionTestSetup)
+	sut.SetMdnsProvider(provider)
+	_ = sut.Start(api.PairingModeBoth, nil)
+	sut.port = 4729
+
+	announceDone := make(chan error, 1)
+	go func() { announceDone <- sut.AnnounceMdnsEntry() }()
+	<-announceStarted
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		sut.Shutdown()
+		close(shutdownDone)
+	}()
+
+	select {
+	case <-shutdownDone:
+		s.Fail("Shutdown() returned while an announcement was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(announceBlock)
+
+	assert.NoError(s.T(), <-announceDone)
+	<-shutdownDone
+
+	assert.False(s.T(), shutdownDuringAnnounce.Load(), "provider was shut down during an announcement")
+	assert.Error(s.T(), sut.AnnounceMdnsEntry(), "no announcement after Shutdown()")
+}

@@ -58,8 +58,10 @@ func (c *ShipConnection) sendSpineData(data []byte) error {
 		return err
 	}
 
+	// The closes below run in their own goroutine: the caller may hold locks that the close
+	// report (HandleConnectionClosed) needs, in this goroutine or in one already closing.
 	if isClosed, err := c.dataWriter.IsDataConnectionClosed(); isClosed {
-		c.CloseConnection(false, 0, "")
+		go c.CloseConnection(false, 0, "")
 		return err
 	}
 
@@ -70,7 +72,7 @@ func (c *ShipConnection) sendSpineData(data []byte) error {
 	if err := c.dataWriter.WriteMessageToWebsocketConnection(shipMsg); err != nil {
 		logging.Log().Debug("error sending message: ", err)
 		// tear down so the SKI is freed for reconnect instead of a zombie writer
-		c.CloseConnection(false, 0, "")
+		go c.CloseConnection(false, 0, "")
 		return err
 	}
 

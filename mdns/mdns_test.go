@@ -378,7 +378,7 @@ func (s *MdnsSuite) Test_ProcessMdnsEntry() {
 	s.sut.processMdnsEntry(elements, name, host, serviceType, ips, port, false)
 	assert.Equal(s.T(), 1, len(s.sut.mdnsEntries()))
 
-	s.sut.processMdnsEntry(elements, name, host, serviceType, ips, port, true)
+	s.sut.processMdnsEntry(elements, name, host, serviceType, nil, port, true)
 	assert.Equal(s.T(), 0, len(s.sut.mdnsEntries()))
 }
 

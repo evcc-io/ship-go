@@ -49,15 +49,15 @@ func (h *Hub) storeConnectionDelayTimer(ski string, timer *connectionDelayTimer)
 	h.muxTimers.Lock()
 	defer h.muxTimers.Unlock()
 
+	// A timer that fired before it got here has nothing left to cancel. Its callback cleared
+	// the attempt flag already, so a stored timer may belong to a newer attempt and must stay.
+	if timer.fired.Load() {
+		return
+	}
+
 	// Cancel any existing timer
 	if existing, ok := h.connectionDelayTimers[ski]; ok {
 		existing.Stop()
-	}
-
-	// a timer that fired before it got here has nothing left to cancel
-	if timer.fired.Load() {
-		delete(h.connectionDelayTimers, ski)
-		return
 	}
 
 	h.connectionDelayTimers[ski] = timer

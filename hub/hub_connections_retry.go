@@ -20,11 +20,14 @@ func (h *Hub) coordinateConnectionInitations(ski string, entry *api.MdnsEntry) {
 		return
 	}
 
-	if h.isConnectionAttemptRunning(ski) {
+	// check and set in one step, so concurrent callers start only one attempt
+	h.muxConAttempt.Lock()
+	if h.connectionAttemptRunning[ski] {
+		h.muxConAttempt.Unlock()
 		return
 	}
-
-	h.setConnectionAttemptRunning(ski, true)
+	h.connectionAttemptRunning[ski] = true
+	h.muxConAttempt.Unlock()
 
 	counter, duration := h.getConnectionInitiationDelayTime(ski)
 
@@ -76,6 +79,14 @@ func (h *Hub) prepareConnectionInitation(ski string, counter int, entry *api.Mdn
 
 	// connection attempt is not relevant if the device is already connected
 	if h.isSkiConnected(ski) {
+		return
+	}
+
+	// SHIP 8.2: a node that dropped out of mDNS is offline and is not dialled.
+	// No dial was made, so this attempt does not count for the delay of the next one.
+	if h.takeMdnsOffline(ski) {
+		logging.Log().Debugf("hub: not connecting to %s, no longer in mDNS", ski)
+		h.removeConnectionAttemptCounter(ski)
 		return
 	}
 

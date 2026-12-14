@@ -58,6 +58,7 @@ stateDiagram-v2
     Error --> None : Give up (if unpaired)
     
     Completed --> Error : Connection lost
+    Completed --> RemoteDeniedTrust : Remote removed the pairing
     Error --> Queued : Reconnection attempt
 ```
 
@@ -445,6 +446,11 @@ Queued → Initiated → InProgress → Trusted → Completed
 **Trust Rejected**:
 ```
 Queued → Initiated → InProgress → RemoteDeniedTrust → None
+```
+
+**Pairing Removed by Remote** (close announce with reason `removedConnection`; local trust is kept and the hub reconnects, call `UnregisterRemoteService` to stop that):
+```
+Completed → RemoteDeniedTrust
 ```
 
 **Network Failure**:

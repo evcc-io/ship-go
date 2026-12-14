@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -82,6 +83,9 @@ type Hub struct {
 	// list of currently known/reported mDNS entries
 	knownMdnsEntries []*api.MdnsEntry
 
+	// SKIs with a scheduled dial that are missing from the latest mDNS report
+	mdnsOffline map[string]struct{}
+
 	hasStarted bool
 
 	// For tracking server startup errors
@@ -125,6 +129,10 @@ type Hub struct {
 
 	// Announcement lifetime tracker: keeps announcements alive for specified timeout duration
 	announcementLifetimeTracker *AnnouncementLifetimeTracker
+
+	// SKIs whose pairing was denied with CancelPairing, and until when their incoming
+	// connections are rejected. Guarded by muxCon
+	deniedUntil map[string]time.Time
 }
 
 func NewHub(hubReader api.HubReaderInterface,
@@ -173,6 +181,7 @@ func NewHub(hubReader api.HubReaderInterface,
 		activeAnnouncements:         make(map[string]announcementState),
 		addCuReplacementTracker:     NewAddCuReplacementTracker(),
 		announcementLifetimeTracker: NewAnnouncementLifetimeTracker(pairingAnnouncementLifetimeTimeout),
+		deniedUntil:                 make(map[string]time.Time),
 	}
 
 	// Validate and create pairing service if configuration provided
@@ -452,6 +461,8 @@ func (h *Hub) ServiceFor(identity api.ServiceIdentity) *api.ServiceDetails {
 	return h.ServiceForIdentifierFull(identity.SKI, identity.Fingerprint, identity.ShipID)
 }
 
+var errServiceNotRegistered = errors.New("service is not registered")
+
 // mergeOrAddService folds a candidate ServiceDetails into the registry.
 //
 // Behaviour:
@@ -468,6 +479,16 @@ func (h *Hub) ServiceFor(identity api.ServiceIdentity) *api.ServiceDetails {
 // All mutation happens under muxReg so concurrent lookups never observe a
 // split state.
 func (h *Hub) mergeOrAddService(candidate *api.ServiceDetails) (*api.ServiceDetails, error) {
+	return h.mergeService(candidate, false)
+}
+
+// mergeRegisteredService merges an entry looked up earlier. It returns
+// errServiceNotRegistered instead of adding back an entry removed since.
+func (h *Hub) mergeRegisteredService(candidate *api.ServiceDetails) (*api.ServiceDetails, error) {
+	return h.mergeService(candidate, true)
+}
+
+func (h *Hub) mergeService(candidate *api.ServiceDetails, registeredOnly bool) (*api.ServiceDetails, error) {
 	if candidate == nil {
 		return nil, fmt.Errorf("candidate is nil")
 	}
@@ -482,6 +503,10 @@ func (h *Hub) mergeOrAddService(candidate *api.ServiceDetails) (*api.ServiceDeta
 
 	h.muxReg.Lock()
 	defer h.muxReg.Unlock()
+
+	if registeredOnly && !slices.Contains(h.remoteServices, candidate) {
+		return nil, errServiceNotRegistered
+	}
 
 	type match struct {
 		idx int

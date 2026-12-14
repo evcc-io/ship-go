@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/evcc-io/ship-go/api"
 	"github.com/evcc-io/ship-go/cert"
@@ -136,6 +137,11 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 		return
 	}
 
+	// trusting the service lifts a block set by CancelPairing
+	h.muxCon.Lock()
+	delete(h.deniedUntil, service.SKI())
+	h.muxCon.Unlock()
+
 	// if the hub has not started, simply add it
 	if !h.checkHasStarted() {
 		h.checkAutoReannounce()
@@ -245,13 +251,32 @@ func (h *Hub) DisconnectService(identity api.ServiceIdentity, reason string) {
 func (h *Hub) CancelPairing(identity api.ServiceIdentity) {
 	h.removeConnectionAttemptCounter(identity.SKI)
 
+	// Block the SKI first, so that a retry arriving while the handshake is aborted or
+	// the application is notified is already rejected.
+	ski := util.NormalizeSKI(identity.SKI)
+	service := h.ServiceFor(identity)
+	if service != nil {
+		ski = service.SKI()
+	}
+	if ski != "" {
+		now := time.Now()
+		h.muxCon.Lock()
+		for s, until := range h.deniedUntil {
+			if !now.Before(until) {
+				delete(h.deniedUntil, s)
+			}
+		}
+		h.deniedUntil[ski] = now.Add(pairingDeniedBlockDuration)
+		h.muxCon.Unlock()
+	}
+
 	// Convert ServiceIdentity to ServiceDetails for service-based lookup
 	serviceForLookup, _ := identity.ToServiceDetails()
 	if existingC := h.connectionForService(serviceForLookup); existingC != nil {
 		existingC.AbortPendingHandshake()
 	}
 
-	if service := h.ServiceFor(identity); service != nil {
+	if service != nil {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		service.SetTrusted(false)
 

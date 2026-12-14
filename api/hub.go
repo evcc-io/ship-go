@@ -52,6 +52,9 @@ type HubInterface interface {
 	DisconnectService(identity ServiceIdentity, reason string)
 
 	// Cancels the pairing process for a ServiceIdentity
+	//
+	// Incoming connections from its SKI are then rejected for 5 minutes,
+	// or until RegisterRemoteService is called for it.
 	CancelPairing(identity ServiceIdentity)
 
 	// check if auto accept is true

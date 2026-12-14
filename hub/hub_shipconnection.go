@@ -94,7 +94,12 @@ func (h *Hub) ReportServiceShipID(ski string, shipID string) {
 		// The new ShipID may match a separate ShipID-only entry created
 		// earlier (e.g. by RegisterRemoteService with no SKI yet). Merge
 		// to fold them so SKI-keyed lookups stop missing the trust state.
-		if merged, err := h.mergeOrAddService(service); err == nil {
+		merged, err := h.mergeRegisteredService(service)
+		if errors.Is(err, errServiceNotRegistered) {
+			// UnregisterRemoteService removed the entry since the lookup
+			return
+		}
+		if err == nil {
 			service = merged
 		} else {
 			logging.Log().Error("ReportServiceShipID: identifier conflict during merge",

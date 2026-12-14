@@ -47,8 +47,8 @@ type AvahiProvider struct {
 
 	resolveCB api.MdnsResolveCB
 
-	// Used to store the service elements for each service, so that we can recall them when a service is removed
-	serviceElements map[string]map[string]string
+	// Used to store the service elements and address for each service instance, so that we can recall them when it is removed
+	serviceElements map[string]avahiServiceInstance
 
 	shutdownChan                      chan struct{}
 	addServiceChan, removeServiceChan chan avahi.Service
@@ -84,12 +84,18 @@ func NewAvahiProvider(ifaceIndexes []int32) *AvahiProvider {
 		avServer:            avahi.ServerNew(),
 		setupSuccessful:     false,
 		ifaceIndexes:        ifaceIndexes,
-		serviceElements:     make(map[string]map[string]string),
+		serviceElements:     make(map[string]avahiServiceInstance),
 		instanceEntryGroups: make(map[string]avahi.EntryGroupInterface), // One per instance
 		instanceStates:      make(map[string]*mdnsServiceData),          // One per instance
 		instanceCounter:     0,
 		serviceInstances:    make(map[string]*instanceData),
 	}
+}
+
+// avahiServiceInstance is a discovered service on one interface and protocol
+type avahiServiceInstance struct {
+	elements map[string]string
+	address  net.IP
 }
 
 // UpdateInterfaces updates the interface indexes in a thread-safe manner.
@@ -163,7 +169,7 @@ func (a *AvahiProvider) start(pairingMode api.PairingMode, autoReconnect bool, c
 	// the new browsers report all existing service instances again,
 	// so drop instances of a previous browser whose remove events will never arrive
 	a.muxEl.Lock()
-	a.serviceElements = make(map[string]map[string]string)
+	a.serviceElements = make(map[string]avahiServiceInstance)
 	a.muxEl.Unlock()
 
 	// instead of limiting search on specific allowed interfaces, we allow all and filter the results
@@ -428,6 +434,12 @@ func (a *AvahiProvider) chanListener(
 // process an avahi mDNS service
 // as avahi returns a service per interface, we need to combine them
 func (a *AvahiProvider) processService(service avahi.Service, remove bool, cb api.MdnsResolveCB) error {
+	// a remove is processed for any interface, otherwise an instance of an
+	// interface that left the allowed list in the meantime would stay forever
+	if remove {
+		return a.processRemovedService(service, cb)
+	}
+
 	// check if the service is within the allowed list
 	// Get a thread-safe copy of interface indexes
 	ifaceIndexes := a.getIfaceIndexes()
@@ -445,10 +457,6 @@ func (a *AvahiProvider) processService(service avahi.Service, remove bool, cb ap
 
 	if !allow {
 		return fmt.Errorf("ignoring service as its interface is not in the allowed list: %s", service.Name)
-	}
-
-	if remove {
-		return a.processRemovedService(service, cb)
 	}
 
 	// resolve the new service
@@ -469,22 +477,28 @@ func (a *AvahiProvider) processRemovedService(service avahi.Service, cb api.Mdns
 	servicePrefix := fmt.Sprintf("%s-%s-%s-", service.Name, service.Type, service.Domain)
 
 	a.muxEl.Lock()
-	elements := a.serviceElements[key]
+	instance, known := a.serviceElements[key]
 	delete(a.serviceElements, key)
-	remaining := false
-	for k := range a.serviceElements {
+	remaining, addressInUse := false, false
+	for k, other := range a.serviceElements {
 		if strings.HasPrefix(k, servicePrefix) {
 			remaining = true
-			break
+			addressInUse = addressInUse || other.address.Equal(instance.address)
 		}
 	}
 	a.muxEl.Unlock()
 
-	if remaining {
+	if !known {
 		return nil
 	}
 
-	cb(elements, service.Name, service.Host, service.Type, nil, -1, true)
+	if !remaining {
+		cb(instance.elements, service.Name, service.Host, service.Type, nil, -1, true)
+	} else if !addressInUse && strings.EqualFold(service.Type, shipZeroConfServiceType) {
+		// the service stays, but is no longer reachable at the address of this instance
+		// only SHIP entries hold addresses, a pairing entry would be removed as a whole
+		cb(instance.elements, service.Name, service.Host, service.Type, []net.IP{instance.address}, -1, true)
+	}
 
 	return nil
 }
@@ -513,7 +527,7 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 
 	// add the elements to the map
 	a.muxEl.Lock()
-	a.serviceElements[getServiceUniqueKey(service)] = elements
+	a.serviceElements[getServiceUniqueKey(service)] = avahiServiceInstance{elements: elements, address: address}
 	a.muxEl.Unlock()
 
 	cb(elements, service.Name, service.Host, service.Type, []net.IP{address}, int(service.Port), false)

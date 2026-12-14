@@ -186,7 +186,7 @@ func (s *MdnsKeyingStrategySuite) Test_MetadataIntegrity_ServiceRemoval() {
 
 	// Remove one service
 	s.sut.processShipMdnsEntry(service2Elements, service2Name, "host2",
-		[]net.IP{net.ParseIP("192.168.1.101")}, 4730, true) // remove = true
+		nil, 4730, true) // remove = true
 
 	// Verify only the correct service was removed
 	internalEntries = s.sut.copyMdnsEntries()

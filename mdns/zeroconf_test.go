@@ -572,3 +572,46 @@ func TestZeroconf_PairingTxtversOrder(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+// removedBrowseFactory reports a fixed entry of the SHIP browser as removed
+type removedBrowseFactory struct {
+	DefaultZeroconfFactory
+	entry *zeroconf.ServiceEntry
+}
+
+func (f *removedBrowseFactory) Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error {
+	if service == shipZeroConfServiceType {
+		removed <- f.entry
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// a remove that names addresses only withdraws these, so a removed service
+// must be reported without addresses
+func TestZeroconf_RemoveReportsNoAddresses(t *testing.T) {
+	sut := NewZeroconfProvider(nil)
+	sut.serverFactory = &removedBrowseFactory{entry: &zeroconf.ServiceEntry{
+		ServiceRecord: zeroconf.ServiceRecord{Instance: "gone", Service: shipZeroConfServiceType},
+		Text:          []string{"txtvers=1"},
+		AddrIPv4:      []net.IP{net.ParseIP("192.0.2.1")},
+	}}
+
+	type event struct {
+		addresses []net.IP
+		remove    bool
+	}
+	events := make(chan event, 1)
+	sut.Start(api.PairingModeOff, false, func(elements map[string]string, name, host, serviceType string, addresses []net.IP, port int, remove bool) {
+		events <- event{addresses, remove}
+	})
+	defer sut.Shutdown()
+
+	select {
+	case e := <-events:
+		assert.True(t, e.remove)
+		assert.Empty(t, e.addresses)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the remove")
+	}
+}

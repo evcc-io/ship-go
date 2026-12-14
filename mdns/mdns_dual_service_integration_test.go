@@ -331,7 +331,7 @@ func (s *DualServiceIntegrationSuite) Test_RemovalHandling_BothServiceTypes() {
 
 	// Remove the SHIP service
 	s.sut.processMdnsEntry(shipElements, "service", "host.local",
-		"_ship._tcp", []net.IP{net.ParseIP("192.168.1.1")}, 4729, true)
+		"_ship._tcp", nil, 4729, true)
 
 	// Verify it was removed
 	_, exists = s.sut.mdnsEntry("service")
