@@ -2,6 +2,7 @@ package ship
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -241,6 +242,46 @@ func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage() {
 	assert.NotNil(s.T(), msg)
 
 	s.sut.handleShipMessage(false, msg)
+}
+
+// A close announce with reason removedConnection tells that the remote removed the pairing
+func (s *ConnectionHandshakeSuite) Test_HandleShipCloseMessage_Reason() {
+	for _, tc := range []struct {
+		reason   *model.ConnectionCloseReasonType
+		rejected bool
+	}{
+		{nil, false},
+		{util.Ptr(model.ConnectionCloseReasonTypeUnspecific), false},
+		{util.Ptr(model.ConnectionCloseReasonTypeRemovedconnection), true},
+	} {
+		var states []model.ShipMessageExchangeState
+		infoProvider := mocks.NewShipConnectionInfoProviderInterface(s.T())
+		infoProvider.EXPECT().HandleShipHandshakeStateUpdate(mock.Anything, mock.Anything).Run(func(_ string, state model.ShipState) {
+			states = append(states, state.State)
+		}).Return().Maybe()
+		infoProvider.EXPECT().HandleConnectionClosed(mock.Anything, true).Return().Once()
+
+		wsDataWriter := mocks.NewWebsocketDataWriterInterface(s.T())
+		wsDataWriter.EXPECT().InitDataProcessing(mock.Anything).Return()
+		wsDataWriter.EXPECT().WriteMessageToWebsocketConnection(mock.Anything).Return(nil)
+		wsDataWriter.EXPECT().IsDataConnectionClosed().Return(false, nil)
+		wsDataWriter.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Return()
+
+		conn := NewConnectionHandler(infoProvider, wsDataWriter, ShipRoleServer, "localShipId", "remoteSKI", "remoteShipId")
+		conn.smeState = model.SmeStateComplete
+
+		msg, err := conn.shipMessage(model.MsgTypeControl, model.ConnectionClose{
+			ConnectionClose: model.ConnectionCloseType{
+				Phase:  model.ConnectionClosePhaseTypeAnnounce,
+				Reason: tc.reason,
+			},
+		})
+		assert.Nil(s.T(), err)
+
+		conn.handleShipMessage(false, msg)
+
+		assert.Equal(s.T(), tc.rejected, slices.Contains(states, model.SmeHelloStateRejected))
+	}
 }
 
 // The websocket close reason must not carry the error text: it can hold peer data and exceed 123 bytes

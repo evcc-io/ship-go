@@ -281,6 +281,9 @@ func (s *HubSuite) Test_MapShipMessageExchangeState() {
 	state = s.sut.mapShipMessageExchangeState(model.SmeHelloStateRemoteAbortDone, s.remoteSki)
 	assert.Equal(s.T(), api.ConnectionStateRemoteDeniedTrust, state)
 
+	state = s.sut.mapShipMessageExchangeState(model.SmeHelloStateRejected, s.remoteSki)
+	assert.Equal(s.T(), api.ConnectionStateRemoteDeniedTrust, state)
+
 	state = s.sut.mapShipMessageExchangeState(model.SmePinStateCheckInit, s.remoteSki)
 	assert.Equal(s.T(), api.ConnectionStatePin, state)
 
