@@ -125,6 +125,10 @@ type Hub struct {
 
 	// Announcement lifetime tracker: keeps announcements alive for specified timeout duration
 	announcementLifetimeTracker *AnnouncementLifetimeTracker
+
+	// SKIs whose pairing was denied with CancelPairing, and until when their incoming
+	// connections are rejected. Guarded by muxCon
+	deniedUntil map[string]time.Time
 }
 
 func NewHub(hubReader api.HubReaderInterface,
@@ -173,6 +177,7 @@ func NewHub(hubReader api.HubReaderInterface,
 		activeAnnouncements:         make(map[string]announcementState),
 		addCuReplacementTracker:     NewAddCuReplacementTracker(),
 		announcementLifetimeTracker: NewAnnouncementLifetimeTracker(pairingAnnouncementLifetimeTimeout),
+		deniedUntil:                 make(map[string]time.Time),
 	}
 
 	// Validate and create pairing service if configuration provided
