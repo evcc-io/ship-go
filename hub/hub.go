@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -457,6 +458,8 @@ func (h *Hub) ServiceFor(identity api.ServiceIdentity) *api.ServiceDetails {
 	return h.ServiceForIdentifierFull(identity.SKI, identity.Fingerprint, identity.ShipID)
 }
 
+var errServiceNotRegistered = errors.New("service is not registered")
+
 // mergeOrAddService folds a candidate ServiceDetails into the registry.
 //
 // Behaviour:
@@ -473,6 +476,16 @@ func (h *Hub) ServiceFor(identity api.ServiceIdentity) *api.ServiceDetails {
 // All mutation happens under muxReg so concurrent lookups never observe a
 // split state.
 func (h *Hub) mergeOrAddService(candidate *api.ServiceDetails) (*api.ServiceDetails, error) {
+	return h.mergeService(candidate, false)
+}
+
+// mergeRegisteredService merges an entry looked up earlier. It returns
+// errServiceNotRegistered instead of adding back an entry removed since.
+func (h *Hub) mergeRegisteredService(candidate *api.ServiceDetails) (*api.ServiceDetails, error) {
+	return h.mergeService(candidate, true)
+}
+
+func (h *Hub) mergeService(candidate *api.ServiceDetails, registeredOnly bool) (*api.ServiceDetails, error) {
 	if candidate == nil {
 		return nil, fmt.Errorf("candidate is nil")
 	}
@@ -487,6 +500,10 @@ func (h *Hub) mergeOrAddService(candidate *api.ServiceDetails) (*api.ServiceDeta
 
 	h.muxReg.Lock()
 	defer h.muxReg.Unlock()
+
+	if registeredOnly && !slices.Contains(h.remoteServices, candidate) {
+		return nil, errServiceNotRegistered
+	}
 
 	type match struct {
 		idx int
