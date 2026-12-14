@@ -18,6 +18,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// Port returns the port the websocket server was last bound to - useful when
+// the configured port was 0. Before the first Start() it returns the configured port.
+func (h *Hub) Port() int {
+	h.muxPort.RLock()
+	defer h.muxPort.RUnlock()
+
+	return h.boundPort
+}
+
 // verifyPeerCertificate validates the peer certificate for WebSocket connections.
 //
 // This is the SHIP-TS-SEC-01/02 enforcement point for the server role (TC_SHIP_SEC_001 §4.4.1
@@ -121,6 +130,16 @@ func (h *Hub) startWebsocketServer() error {
 	if err != nil {
 		return fmt.Errorf("websocket server failed to start: %w", err)
 	}
+
+	boundPort := ln.Addr().(*net.TCPAddr).Port
+	h.muxPort.Lock()
+	h.boundPort = boundPort
+	h.muxPort.Unlock()
+	if h.port == 0 {
+		// OS-assigned port: mDNS must announce the real one, not 0.
+		h.mdns.SetPort(boundPort)
+	}
+
 	listener := recordLimitListener{tls.NewListener(ln, h.httpServer.TLSConfig)}
 
 	serverStarted := h.serverStarted // capture for goroutine; prevents closing a replaced channel

@@ -3494,6 +3494,7 @@ func TestHub_PairingFieldsConcurrentWithStart(t *testing.T) {
 		mockMdns.EXPECT().DeviceSerial().Return("12345").Maybe()
 		mockMdns.EXPECT().DeviceCategories().Return([]api.DeviceCategoryType{api.DeviceCategoryTypeEnergyManagementSystem}).Maybe()
 		mockMdns.EXPECT().DeviceType().Return("12345").Maybe()
+		mockMdns.EXPECT().SetPort(mock.Anything).Maybe()
 
 		// access starts once the mock has matched (and formatted) the *Hub argument
 		mdnsStarted := make(chan struct{})
