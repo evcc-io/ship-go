@@ -20,11 +20,14 @@ func (h *Hub) coordinateConnectionInitations(ski string, entry *api.MdnsEntry) {
 		return
 	}
 
-	if h.isConnectionAttemptRunning(ski) {
+	// check and set in one step, so concurrent callers start only one attempt
+	h.muxConAttempt.Lock()
+	if h.connectionAttemptRunning[ski] {
+		h.muxConAttempt.Unlock()
 		return
 	}
-
-	h.setConnectionAttemptRunning(ski, true)
+	h.connectionAttemptRunning[ski] = true
+	h.muxConAttempt.Unlock()
 
 	counter, duration := h.getConnectionInitiationDelayTime(ski)
 
