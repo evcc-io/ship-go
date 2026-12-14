@@ -456,6 +456,47 @@ func TestReportMdnsEntries_TrustedServiceSurvivesMdnsDrop(t *testing.T) {
 	assert.True(t, counter, "attempt counter removed")
 }
 
+// SHIP 8.2: a node whose mDNS announcement is gone is offline and is not dialled;
+// with an updated announcement it is online again
+func TestReportMdnsEntries_OfflineNodeIsNotDialled(t *testing.T) {
+	// keep the timer from firing during the test
+	ranges := connectionInitiationDelayTimeRanges
+	connectionInitiationDelayTimeRanges = []connectionInitiationDelayTimeRange{{min: 60, max: 61}}
+	defer func() { connectionInitiationDelayTimeRanges = ranges }()
+
+	// a dial would end in checkAutoReannounce, which this mock does not expect
+	mockMdns := mocks.NewMdnsInterface(t)
+	hub := newMdnsTestHub(mockMdns)
+	mockHubReader := mocks.NewHubReaderInterface(t)
+	mockHubReader.EXPECT().VisibleRemoteMdnsServicesUpdated(mock.Anything).Maybe()
+	hub.hubReader = mockHubReader
+
+	ski := "0123456789abcdef0123456789abcdefffffffff"
+	service, err := api.NewServiceDetails(ski, "", "")
+	assert.NoError(t, err)
+	service.SetTrusted(true)
+	hub.remoteServices = append(hub.remoteServices, service)
+
+	entry := &api.MdnsEntry{Ski: ski, Identifier: "ID1"}
+	present := map[string]*api.MdnsEntry{ski: entry}
+	hub.ReportMdnsEntries(present, true)
+	defer hub.cancelConnectionDelayTimer(ski)
+
+	// back before the dial fires: online again
+	hub.ReportMdnsEntries(map[string]*api.MdnsEntry{}, true)
+	hub.ReportMdnsEntries(present, true)
+	assert.False(t, hub.takeMdnsOffline(ski), "an announced node must be online")
+
+	// still gone when the dial fires: no dial, and the next attempt starts without back-off
+	hub.ReportMdnsEntries(map[string]*api.MdnsEntry{}, true)
+	counter, exists := hub.getCurrentConnectionAttemptCounter(ski)
+	assert.True(t, exists)
+	hub.prepareConnectionInitation(ski, counter, entry)
+
+	_, exists = hub.getCurrentConnectionAttemptCounter(ski)
+	assert.False(t, exists, "an offline node must not be dialled")
+}
+
 // Create tests the cover ReportMdnsEntries implementation
 
 // A spoofed record with a paired device's SHIP ID must not store its SKI (enbility/ship-go#83)

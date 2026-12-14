@@ -34,7 +34,7 @@ The dial-state `mux` and the tracker `mutex` fields are leaves: no other lock is
 | `Hub.muxTimers` | `hub.go:94` | `connectionDelayTimers` |
 | `Hub.muxConAttempt` | `hub.go:101` | `connectionAttemptCounter`, `connectionAttemptRunning` |
 | `Hub.muxReg` | `hub.go:102` | `remoteServices`, `autoaccept`, `ServiceDetails` connection state compare-and-set |
-| `Hub.muxMdns` | `hub.go:103` | `knownMdnsEntries` |
+| `Hub.muxMdns` | `hub.go:103` | `knownMdnsEntries`, `mdnsOffline` |
 | `dialState.mux` | `hub_connections_dialstate.go:17` | `conn`, `superseded` of one outgoing dial |
 | `AddCuReplacementTracker.mutex` | `addcu_replacement_tracker.go:62` | tracked ShipID, disconnection time, timer |
 | `AnnouncementLifetimeTracker.mutex` | `announcement_lifetime_tracker.go:43` | `timers` |
@@ -127,7 +127,7 @@ h.muxReg.Unlock()
 - **Pattern**: Status checks use `RLock()`, updates use `Lock()`
 
 ### muxMdns (mDNS Entries) - `sync.Mutex`
-- **Protects**: `knownMdnsEntries` slice
+- **Protects**: `knownMdnsEntries` slice, `mdnsOffline` map
 - **Usage**: Service announcement, discovery state management
 - **Pattern**: Infrequent operations, standard mutex sufficient
 

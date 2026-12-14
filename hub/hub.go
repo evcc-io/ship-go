@@ -82,6 +82,9 @@ type Hub struct {
 	// list of currently known/reported mDNS entries
 	knownMdnsEntries []*api.MdnsEntry
 
+	// SKIs with a scheduled dial that are missing from the latest mDNS report
+	mdnsOffline map[string]struct{}
+
 	hasStarted bool
 
 	// For tracking server startup errors

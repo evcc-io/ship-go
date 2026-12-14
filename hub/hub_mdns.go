@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"maps"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,6 +15,9 @@ var _ api.MdnsReportInterface = (*Hub)(nil)
 
 // Process reported mDNS services
 func (h *Hub) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bool) {
+	// before any dial is scheduled, so a record that is back is online again
+	h.updateMdnsOffline(entries)
+
 	var mdnsEntries []*api.MdnsEntry
 
 	for _, entry := range entries {
@@ -104,6 +109,45 @@ func (h *Hub) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bo
 	}
 
 	h.hubReader.VisibleRemoteMdnsServicesUpdated(remoteServices)
+}
+
+// updateMdnsOffline marks SKIs with a scheduled dial that the report lacks as offline (SHIP 8.2).
+// The dial is kept, so a node that is back before it fires is still dialled (enbility/ship-go#88).
+func (h *Hub) updateMdnsOffline(entries map[string]*api.MdnsEntry) {
+	online := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		online[entry.Ski] = true
+	}
+
+	h.muxTimers.RLock()
+	scheduled := slices.Collect(maps.Keys(h.connectionDelayTimers))
+	h.muxTimers.RUnlock()
+
+	h.muxMdns.Lock()
+	defer h.muxMdns.Unlock()
+
+	maps.DeleteFunc(h.mdnsOffline, func(ski string, _ struct{}) bool { return online[ski] })
+
+	for _, ski := range scheduled {
+		if !online[ski] {
+			if h.mdnsOffline == nil {
+				h.mdnsOffline = make(map[string]struct{})
+			}
+			h.mdnsOffline[ski] = struct{}{}
+		}
+	}
+}
+
+// takeMdnsOffline reports whether the SKI dropped out of mDNS, and clears the mark:
+// only a later report can schedule the next dial, and that report sets the state again.
+func (h *Hub) takeMdnsOffline(ski string) bool {
+	h.muxMdns.Lock()
+	defer h.muxMdns.Unlock()
+
+	_, offline := h.mdnsOffline[ski]
+	delete(h.mdnsOffline, ski)
+
+	return offline
 }
 
 // serviceForMdnsEntry returns the service to dial for a discovered SKI: the entry with that SKI,

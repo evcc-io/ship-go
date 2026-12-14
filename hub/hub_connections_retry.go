@@ -79,6 +79,14 @@ func (h *Hub) prepareConnectionInitation(ski string, counter int, entry *api.Mdn
 		return
 	}
 
+	// SHIP 8.2: a node that dropped out of mDNS is offline and is not dialled.
+	// No dial was made, so this attempt does not count for the delay of the next one.
+	if h.takeMdnsOffline(ski) {
+		logging.Log().Debugf("hub: not connecting to %s, no longer in mDNS", ski)
+		h.removeConnectionAttemptCounter(ski)
+		return
+	}
+
 	// now initiate the connection
 	if success := h.initateConnection(service, entry); !success {
 		h.checkAutoReannounce()
