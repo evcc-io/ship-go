@@ -39,9 +39,12 @@ type PairingHistoryProviderInterface interface {
 	//   - alg: The HMAC algorithm used (typically "hmacSha256")
 	//   - digest: The hex-encoded HMAC digest from the successful pairing
 	//
+	// Returns an error if the digest could not be stored persistently; the
+	// pairing must then not be accepted.
+	//
 	// Implementation note: Applications should implement ring buffer behavior
 	// to limit memory usage while maintaining sufficient history for security
-	RecordPairing(alg, digest string)
+	RecordPairing(alg, digest string) error
 }
 
 // RingBufferHistoryProvider implements bounded ring buffer per SHIP spec section 11
@@ -149,9 +152,11 @@ func (r *RingBufferHistoryProvider) HasSeenDigest(alg, digest string) bool {
 }
 
 // RecordPairing records successful pairing in ring buffer (implements PairingHistoryProviderInterface)
-func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) {
+func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) error {
 	r.mux.Lock()
 	defer r.mux.Unlock()
+
+	prevEntry, prevNext := r.entries[r.next], r.next
 
 	// Add entry at current "next" position per SHIP spec section 11.3
 	r.entries[r.next] = api.DigestEntry{
@@ -166,11 +171,11 @@ func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) {
 		r.next = 0
 	}
 
-	// Save to persistence (ignore errors to maintain availability)
-	// The pairing succeeds even if persistence fails
+	// Section 11.3 requires persistent storage; an unsaved entry would be lost on restart and allow a replay
 	if err := r.saveToPersistence(); err != nil {
-		// TODO: Add logging when logging interface is available
-		// For now, continue operation - replay protection still works in memory
-		_ = err
+		r.entries[prevNext], r.next = prevEntry, prevNext
+		return fmt.Errorf("%w: %w", api.ErrHistoryProviderFailed, err)
 	}
+
+	return nil
 }
