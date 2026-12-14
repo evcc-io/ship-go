@@ -1745,7 +1745,7 @@ func (s *MdnsSuite) Test_Start_RestartAnnouncementFailure() {
 	// Start successfully first time
 	err := s.sut.Start(api.PairingModeBoth, s.mdnsSearch)
 	assert.Nil(s.T(), err)
-	assert.True(s.T(), s.sut.isStarted)
+	assert.True(s.T(), s.sut.isStarted.Load())
 
 	// Now create a failing provider for the second call
 	failingProvider := mocks.NewMdnsProviderInterface(s.T())
